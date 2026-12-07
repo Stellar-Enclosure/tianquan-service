@@ -1,0 +1,7 @@
+top.egon.cola.platform.tianquan.starter.TianquanStarterAutoConfiguration
+top.egon.cola.platform.tianquan.shoubing.starter.autoconfigure.IdpSecurityObservationAutoConfiguration
+top.egon.cola.platform.tianquan.shoubing.starter.autoconfigure.IdpStarterAutoConfiguration
+top.egon.cola.platform.tianquan.shoubing.starter.client.ServiceTokenWebClientConfiguration
+top.egon.cola.platform.tianquan.shoubing.starter.ingress.TenantIngressAutoConfiguration
+top.egon.cola.platform.tianquan.jianshen.starter.autoconfigure.Rbac3RuntimeAutoConfiguration
+top.egon.cola.platform.tianquan.jianshen.starter.autoconfigure.Rbac3StarterAutoConfiguration

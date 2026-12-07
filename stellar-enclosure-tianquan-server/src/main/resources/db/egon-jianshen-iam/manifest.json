@@ -1,0 +1,15 @@
+{
+  "family": "web",
+  "scripts": [
+    {
+      "version": "20261129_001",
+      "path": "db/egon-jianshen-iam/V20261129_001__add_iam_user_directory.sql",
+      "sha256": "1d323c9141c976b5161878f650c35c49ec58a26e3a00adb9060ec1fdf0a7b2b5"
+    },
+    {
+      "version": "20261202_001",
+      "path": "db/egon-jianshen-iam/V20261202_001__index_tenant_ingress_authorization_receipts.sql",
+      "sha256": "34dd189af1fb9fd3de07229ac6e15ce05016102e3636da3d62688aa956528a91"
+    }
+  ]
+}

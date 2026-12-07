@@ -1,0 +1,74 @@
+include:
+  - project: stellar-enclosure/ci-templates
+    ref: "1dad52d9bd3a36247bbaff70171e4bbbf062f1f6"
+    file: /templates/java-service.yml
+
+variables:
+  STELLAR_CI_TEMPLATE_REF: "1dad52d9bd3a36247bbaff70171e4bbbf062f1f6"
+  STELLAR_MAVEN_SKIP_TESTS: "true"
+  MAVEN_ARGS: ""
+  STELLAR_IMAGE: tianquan
+  STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianquan-server"
+  STELLAR_JAR_PATH: stellar-enclosure-tianquan-server/target/stellar-enclosure-tianquan-server-exec.jar
+  STELLAR_DOCKERFILE: stellar-enclosure-tianquan-server/Dockerfile
+  STELLAR_GENERATE_WORKER_PROBE: "false"
+
+publish-tianquan-contract:
+  extends: .stellar-maven
+  stage: publish
+  needs:
+    - stellar-ci-files
+    - job: verify-build
+      artifacts: false
+  resource_group: nexus-maven
+  variables:
+    MAVEN_ARGS: ""
+    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianquan-contract"
+    STELLAR_MAVEN_SKIP_TESTS: "false"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+      changes:
+        - pom.xml
+        - stellar-enclosure-tianquan-contract/**/*
+  script:
+    - bash .stellar-ci/maven.sh library
+
+publish-tianquan-core:
+  extends: .stellar-maven
+  stage: publish
+  needs:
+    - stellar-ci-files
+    - job: publish-tianquan-contract
+      artifacts: false
+  resource_group: nexus-maven
+  variables:
+    MAVEN_ARGS: ""
+    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianquan-core"
+    STELLAR_MAVEN_SKIP_TESTS: "false"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+      changes:
+        - pom.xml
+        - stellar-enclosure-tianquan-core/**/*
+  script:
+    - bash .stellar-ci/maven.sh library
+
+publish-tianquan-starter:
+  extends: .stellar-maven
+  stage: publish
+  needs:
+    - stellar-ci-files
+    - job: publish-tianquan-core
+      artifacts: false
+  resource_group: nexus-maven
+  variables:
+    MAVEN_ARGS: ""
+    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianquan-starter"
+    STELLAR_MAVEN_SKIP_TESTS: "false"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+      changes:
+        - pom.xml
+        - stellar-enclosure-tianquan-starter/**/*
+  script:
+    - bash .stellar-ci/maven.sh library

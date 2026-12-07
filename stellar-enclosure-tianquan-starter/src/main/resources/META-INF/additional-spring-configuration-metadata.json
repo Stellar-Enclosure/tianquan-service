@@ -1,0 +1,70 @@
+{
+  "properties": [
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.instance-id",
+      "type": "java.lang.String",
+      "description": "Use the Pod UID from the Downward API. The receiver appends its own startup UUID."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.enabled",
+      "type": "java.lang.Boolean",
+      "description": "Enable the private TLS listener and authenticated candidate probes when tenant ingress is enabled.",
+      "defaultValue": false
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.bind-address",
+      "type": "java.lang.String",
+      "description": "Numeric local address for the private TLS listener on port 18129."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.host",
+      "type": "java.lang.String",
+      "description": "One canonical private DNS name validated against the server certificate and HTTP authority."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.ssl-bundle",
+      "type": "java.lang.String",
+      "description": "Named Spring Boot TLS server bundle for the private listener."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.publisher.context",
+      "type": "top.egon.cola.platform.tianquan.shoubing.contract.ServiceTokenContext",
+      "description": "Exact verified TENANT or PLATFORM context of the publisher."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.publisher.issuer",
+      "type": "java.net.URI",
+      "description": "Exact legacy SERVICE issuer of the verified publisher."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.publisher.app-id",
+      "type": "java.lang.String",
+      "description": "Exact verified application ID of the publisher."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.publisher.client-id",
+      "type": "java.lang.String",
+      "description": "Exact verified confidential client ID of the publisher."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.publisher.source-biz-code",
+      "type": "java.lang.String",
+      "description": "Exact verified source business code of the publisher."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.publisher.source-app-code",
+      "type": "java.lang.String",
+      "description": "Exact verified source application code of the publisher."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.publisher.environment",
+      "type": "java.lang.String",
+      "description": "Exact verified source environment of the publisher."
+    },
+    {
+      "name": "egon.cola.platform.tianquan.shoubing.tenant-ingress.control.publisher.control-tenant-id",
+      "type": "java.lang.String",
+      "description": "Exact positive control identity tenant for TENANT context; empty for PLATFORM."
+    }
+  ]
+}
