@@ -31,7 +31,7 @@ import top.egon.cola.platform.tianquan.shoubing.starter.ingress.TenantIngressTra
 @ConditionalOnProperty(prefix = "egon.cola.platform.tianquan.shoubing", name = "enabled", havingValue = "true")
 public class TianquanTenantIngressConfiguration {
     @Bean("tianquanTenantIngressConfigurationCustomizer")
-    @org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean(name = "shoubingTenantIngressConnectorCustomizer")
+    @ConditionalOnProperty(prefix = "egon.cola.platform.tianquan.shoubing.tenant-ingress", name = "receiver", havingValue = "JIANSHEN")
     @Order(Ordered.LOWEST_PRECEDENCE)
     WebServerFactoryCustomizer<TomcatServletWebServerFactory> tenantIngressCustomizer(
             TenantIngressProperties properties, ServerProperties server) {
