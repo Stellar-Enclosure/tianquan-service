@@ -90,6 +90,73 @@ public class Rbac3StarterAutoConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(name = "runtimePermissionPolicyPopulator")
+    public org.springframework.beans.factory.SmartInitializingSingleton runtimePermissionPolicyPopulator(
+            top.egon.cola.platform.tianquan.jianshen.starter.permission.PermissionPolicyRegistry registry,
+            ObjectProvider<org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping> handlerMappings) {
+        return () -> {
+            if (registry.isManifestLoaded()) {
+                return;
+            }
+            for (var mapping : handlerMappings.orderedStream().toList()) {
+                for (var entry : mapping.getHandlerMethods().entrySet()) {
+                    var hm = entry.getValue();
+                    var method = hm.getMethod();
+                    var pr = org.springframework.core.annotation.AnnotatedElementUtils.findMergedAnnotation(
+                            method, top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource.class);
+                    if (pr == null) {
+                        pr = org.springframework.core.annotation.AnnotatedElementUtils.findMergedAnnotation(
+                                hm.getBeanType(), top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.PermissionResource.class);
+                    }
+                    if (pr == null) {
+                        continue;
+                    }
+                    var reqGroups = new java.util.ArrayList<top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionRequirement>();
+                    for (var rp : org.springframework.core.annotation.AnnotatedElementUtils.getMergedRepeatableAnnotations(
+                            hm.getBeanType(), top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.RequiresPermissions.class)) {
+                        if (rp.codes().length > 0) {
+                            reqGroups.add(new top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionRequirement(
+                                    rp.mode(), java.util.Arrays.asList(rp.codes())));
+                        }
+                    }
+                    for (var rp : org.springframework.core.annotation.AnnotatedElementUtils.getMergedRepeatableAnnotations(
+                            method, top.egon.cola.platform.tianquan.jianshen.contract.permission.annotation.RequiresPermissions.class)) {
+                        if (rp.codes().length > 0) {
+                            reqGroups.add(new top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionRequirement(
+                                    rp.mode(), java.util.Arrays.asList(rp.codes())));
+                        }
+                    }
+                    var req = reqGroups.isEmpty() ? null
+                            : (reqGroups.size() == 1 ? reqGroups.get(0)
+                            : top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionRequirement.allOf(reqGroups));
+                    var principals = java.util.Arrays.asList(pr.allowedPrincipals());
+                    var scopes = java.util.Arrays.asList(pr.oauthScopes());
+                    var access = pr.access();
+                    if (access == top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceAccess.PROTECTED
+                            && req == null
+                            && !(principals.equals(java.util.List.of(top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest.PrincipalType.SERVICE)) && !scopes.isEmpty())) {
+                        access = top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceAccess.PUBLIC;
+                    }
+                    if (access != top.egon.cola.platform.tianquan.jianshen.contract.permission.ResourceAccess.PROTECTED) {
+                        req = null;
+                    }
+                    registry.registerRuntimeResource(new top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest.ResourceDefinition(
+                            pr.key(),
+                            pr.type(),
+                            java.util.Map.of("controller", hm.getBeanType().getName(), "method", method.getName()),
+                            access,
+                            req,
+                            null,
+                            principals,
+                            scopes,
+                            new top.egon.cola.platform.tianquan.jianshen.contract.permission.PermissionManifest.I18nReference(pr.labelPage(), pr.labelKey()),
+                            pr.lifecycle()));
+                }
+            }
+        };
+    }
+
+    @Bean
     @ConditionalOnMissingBean
     public top.egon.cola.platform.tianquan.jianshen.starter.permission.CurrentEffectivePermissionView currentEffectivePermissionView(
             CurrentRbac3User users, top.egon.cola.platform.tianquan.jianshen.starter.permission.PermissionPolicyRegistry policies,

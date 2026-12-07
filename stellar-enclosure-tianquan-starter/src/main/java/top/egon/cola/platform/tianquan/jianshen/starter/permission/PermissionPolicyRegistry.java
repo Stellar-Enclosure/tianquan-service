@@ -26,11 +26,16 @@ public final class PermissionPolicyRegistry {
     private final ManifestDigests digests;
     private final String artifactDigest;
     private final boolean verifyDeploymentBinding;
+    private final boolean manifestLoaded;
     private final Map<String, PermissionManifest.ResourceDefinition> resources;
+    private final java.util.concurrent.ConcurrentMap<String, PermissionManifest.ResourceDefinition> runtimeResources;
     private final Clock clock;
     private final java.util.List<CatalogScope> expectedScopes;
     private final ClassValue<Map<String, PermissionManifest.ResourceDefinition>> fieldsByClass = new ClassValue<>() {
         @Override protected Map<String, PermissionManifest.ResourceDefinition> computeValue(Class<?> dto) {
+            if (!manifestLoaded) {
+                return Map.of();
+            }
             var owners = new java.util.HashSet<String>();
             for (Class<?> current = dto; current != null && current != Object.class; current = current.getSuperclass()) {
                 owners.add(current.getCanonicalName() == null ? current.getName() : current.getCanonicalName());
@@ -40,6 +45,21 @@ public final class PermissionPolicyRegistry {
                     .collect(Collectors.toUnmodifiableMap(resource -> resource.target().get("property").toString(), resource -> resource));
         }
     };
+
+    private PermissionPolicyRegistry(String artifactDigest, Clock clock, java.util.List<CatalogScope> expectedScopes,
+            java.util.Set<String> bootstrapServiceResources, java.util.Set<String> anonymousResources) {
+        this.verifyDeploymentBinding = false;
+        this.manifestLoaded = false;
+        this.anonymousResources = java.util.Set.copyOf(anonymousResources == null ? java.util.Set.of() : anonymousResources);
+        this.bootstrapServiceResources = java.util.Set.copyOf(bootstrapServiceResources == null ? java.util.Set.of() : bootstrapServiceResources);
+        this.expectedScopes = java.util.List.copyOf(expectedScopes == null ? java.util.List.of() : expectedScopes);
+        this.manifest = null;
+        this.digests = null;
+        this.artifactDigest = artifactDigest == null ? "" : artifactDigest;
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.resources = Map.of();
+        this.runtimeResources = new java.util.concurrent.ConcurrentHashMap<>();
+    }
 
     public PermissionPolicyRegistry(PermissionManifest manifest, String artifactDigest, Clock clock) {
         this(manifest, artifactDigest, clock, java.util.List.of());
@@ -63,6 +83,8 @@ public final class PermissionPolicyRegistry {
             java.util.List<CatalogScope> expectedScopes, java.util.Set<String> bootstrapServiceResources,
             java.util.Set<String> anonymousResources, boolean verifyDeploymentBinding) {
         this.verifyDeploymentBinding = verifyDeploymentBinding;
+        this.manifestLoaded = true;
+        this.runtimeResources = new java.util.concurrent.ConcurrentHashMap<>();
         this.anonymousResources = java.util.Set.copyOf(anonymousResources);
         if (!java.util.Set.of(PermissionAnonymousBoundary.LOGIN_TEXT_KEY).containsAll(anonymousResources)
                 || !anonymousResources.isEmpty() && !"tianshu".equals(manifest.application().applicationCode())) {
@@ -104,7 +126,11 @@ public final class PermissionPolicyRegistry {
             java.util.List<CatalogScope> scopes, java.util.Set<String> bootstrapKeys,
             java.util.Set<String> anonymousKeys, boolean verifyDeploymentBinding) {
         if (scopes == null || scopes.isEmpty()) throw new IllegalStateException("TRUSTED_RUNTIME_CATALOG_SCOPES_REQUIRED");
-        try (var input = new ClassPathResource(MANIFEST_RESOURCE).getInputStream()) {
+        var resource = new ClassPathResource(MANIFEST_RESOURCE);
+        if (!verifyDeploymentBinding && !resource.exists()) {
+            return new PermissionPolicyRegistry(artifactDigest, clock, scopes, bootstrapKeys, anonymousKeys);
+        }
+        try (var input = resource.getInputStream()) {
             byte[] bytes = input.readNBytes(PermissionManifest.MAX_BYTES + 1);
             if (bytes.length > PermissionManifest.MAX_BYTES) throw new IllegalArgumentException("compiled permission manifest is too large");
             ObjectMapper strict = mapper.copy().enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
@@ -117,13 +143,30 @@ public final class PermissionPolicyRegistry {
 
     public boolean isVerifyDeploymentBinding() { return verifyDeploymentBinding; }
 
+    public boolean isManifestLoaded() { return manifestLoaded; }
+
+    public void registerRuntimeResource(PermissionManifest.ResourceDefinition definition) {
+        if (definition != null) {
+            runtimeResources.put(definition.key(), definition);
+        }
+    }
+
     public boolean anonymousResource(String key) { return anonymousResources.contains(key); }
 
     public boolean bootstrapServiceResource(String key) { return bootstrapServiceResources.contains(key); }
 
     public void requireBootstrapServiceIdentity(top.egon.cola.platform.tianquan.shoubing.contract.ServiceIdentityPrincipal caller) {
         if (caller == null || caller.scopeContext() != top.egon.cola.platform.tianquan.shoubing.contract.ServiceTokenContext.TENANT
-                || !caller.expiresAt().isAfter(clock.instant()) || expectedScopes.stream().noneMatch(scope -> scope.tenantId().equals(caller.tenantId())
+                || !caller.expiresAt().isAfter(clock.instant())) {
+            throw new Rbac3AuthorizationClient.AuthorizationDeniedException("BOOTSTRAP_SERVICE_BINDING_MISMATCH");
+        }
+        if (!manifestLoaded) {
+            if (!expectedScopes.isEmpty() && expectedScopes.stream().noneMatch(scope -> scope.tenantId().equals(caller.tenantId()))) {
+                throw new Rbac3AuthorizationClient.AuthorizationDeniedException("BOOTSTRAP_SERVICE_BINDING_MISMATCH");
+            }
+            return;
+        }
+        if (expectedScopes.stream().noneMatch(scope -> scope.tenantId().equals(caller.tenantId())
                 && scope.applicationCode().equals(manifest.application().applicationCode()) && scope.businessCode().equals(manifest.application().businessCode()))) {
             throw new Rbac3AuthorizationClient.AuthorizationDeniedException("BOOTSTRAP_SERVICE_BINDING_MISMATCH");
         }
@@ -146,6 +189,23 @@ public final class PermissionPolicyRegistry {
 
 
     public PermissionManifest.ResourceDefinition require(String key, ResourceType type) {
+        if (!manifestLoaded) {
+            var registered = runtimeResources.get(key);
+            if (registered != null && registered.type() == type) {
+                return registered;
+            }
+            return new PermissionManifest.ResourceDefinition(
+                    key,
+                    type,
+                    Map.of("runtimeKey", key),
+                    ResourceAccess.PUBLIC,
+                    null,
+                    null,
+                    List.of(PermissionManifest.PrincipalType.USER, PermissionManifest.PrincipalType.SERVICE),
+                    List.of(),
+                    new PermissionManifest.I18nReference("runtime", "key"),
+                    DefinitionLifecycle.ACTIVE);
+        }
         var resource = resources.get(key);
         if (resource == null || resource.type() != type) throw new IllegalStateException("COMPILED_PERMISSION_RESOURCE_MISSING");
         return resource;
@@ -175,7 +235,7 @@ public final class PermissionPolicyRegistry {
 
     /** Compares the running producer to the Runtime-selected binding without changing the binding check. */
     public Map<String, Object> bindingFailureDetails(SystemAuthorizationSnapshot snapshot, String resourceKey) {
-        if (!trustedScope(snapshot)) return Map.of();
+        if (!manifestLoaded || !trustedScope(snapshot)) return Map.of();
         var view = snapshot.permissionSnapshot();
         var binding = snapshot.policyBinding();
         var failures = new java.util.ArrayList<String>();
@@ -198,6 +258,13 @@ public final class PermissionPolicyRegistry {
     private void requireBinding(CatalogScope scope,
             top.egon.cola.platform.tianquan.jianshen.contract.authorization.RuntimePolicyBinding binding,
             java.time.Instant expiry, java.util.Set<String> keys, String resourceKey) {
+        if (!manifestLoaded) {
+            if (scope == null || expiry == null || !expiry.isAfter(clock.instant())
+                    || (!expectedScopes.isEmpty() && !expectedScopes.contains(scope))) {
+                throw new Rbac3AuthorizationClient.AuthorizationDeniedException("AUTH_DEPLOYMENT_BINDING_MISMATCH");
+            }
+            return;
+        }
         if (binding == null || scope == null || expiry == null || !expiry.isAfter(clock.instant())
                 || !expectedScopes.contains(scope) || !manifest.producer().id().equals(binding.producerId())
                 || (verifyDeploymentBinding && (!artifactDigest.equals(binding.artifactDigest())
