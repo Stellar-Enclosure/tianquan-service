@@ -31,6 +31,7 @@ public class JpaCatalogSyncRepository implements CatalogSyncRepository {
     private final EntityManager entityManager;
     private final LongSupplier idGenerator;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public JpaCatalogSyncRepository(EntityManager entityManager) {
         this(entityManager, SnowflakeIdGenerator::nextLongId);
     }
