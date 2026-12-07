@@ -317,16 +317,23 @@ egon:
           enabled: true
           mode: SHARDING
           config-style: NATIVE
-          native-rules-resource: ${TIANQUAN_SHARDING_RULES_RESOURCE:classpath:oauth-sharding-native.yml}
+          native-rules-resource: ${TIANQUAN_SHARDING_RULES_RESOURCE:classpath:tianquan-sharding-native.yml}
           transaction-default-type: LOCAL
           data-sources:
             - name: oauth_primary
               logical-name: oauth_primary
               role: PRIMARY
               driver-class-name: org.postgresql.Driver
-              jdbc-url: ${spring.datasource.url}
-              username: ${spring.datasource.username}
-              password: ${spring.datasource.password}
+              jdbc-url: ${TIANQUAN_SHOUBING_POSTGRES_URL:${spring.datasource.url}}
+              username: ${TIANQUAN_SHOUBING_POSTGRES_USER:${spring.datasource.username}}
+              password: ${TIANQUAN_SHOUBING_POSTGRES_PASSWORD:${spring.datasource.password}}
+            - name: rbac_primary
+              logical-name: rbac_primary
+              role: PRIMARY
+              driver-class-name: org.postgresql.Driver
+              jdbc-url: ${TIANQUAN_JIANSHEN_POSTGRES_URL:${spring.datasource.url}}
+              username: ${TIANQUAN_JIANSHEN_POSTGRES_USER:${spring.datasource.username}}
+              password: ${TIANQUAN_JIANSHEN_POSTGRES_PASSWORD:${spring.datasource.password}}
           tables: {}
         tenant-id:
           ignored-tables:
@@ -348,9 +355,9 @@ egon:
             manifest-resource: db/egon-outbox-mp/manifest.json
         polling:
           enabled: true
-          fixed-delay: 1s
+          fixed-delay: 5s
           batch-size: 100
-          concurrency: 4
+          concurrency: 1
         state-machine:
           business:
             enabled: false
