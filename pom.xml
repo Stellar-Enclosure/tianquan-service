@@ -12,7 +12,7 @@
     </parent>
 
     <artifactId>stellar-enclosure-tianquan</artifactId>
-    <version>0.0.2</version>
+    <version>0.0.3</version>
     <packaging>pom</packaging>
     <url>https://github.com/Stellar-Enclosure/tianquan-service</url>
     <name>stellar-enclosure-tianquan</name>
@@ -62,7 +62,7 @@
             <dependency>
                 <groupId>top.egon</groupId>
                 <artifactId>stellar-enclosure-tianshu-starter</artifactId>
-                <version>0.0.2</version>
+                <version>0.0.3</version>
             </dependency>
             <dependency>
                 <groupId>top.egon</groupId>
@@ -72,7 +72,7 @@
             <dependency>
                 <groupId>top.egon</groupId>
                 <artifactId>stellar-enclosure-yuheng-starter-openapi-webmvc</artifactId>
-                <version>0.0.2</version>
+                <version>0.0.3</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
