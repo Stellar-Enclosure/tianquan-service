@@ -20,7 +20,11 @@ import top.egon.cola.platform.tianquan.shoubing.admin.support.bootstrap.Shoubing
  * combining Identity (IdP / OAuth2) and Authorization (RBAC3).
  */
 @SpringBootApplication(scanBasePackages = "top.egon.cola.platform.tianquan")
-@ConfigurationPropertiesScan(basePackages = "top.egon.cola.platform.tianquan")
+@ConfigurationPropertiesScan(basePackages = {
+        "top.egon.cola.platform.tianquan.server",
+        "top.egon.cola.platform.tianquan.shoubing.admin",
+        "top.egon.cola.platform.tianquan.jianshen.admin"
+})
 @EntityScan(basePackages = "top.egon.cola.platform.tianquan")
 public class TianquanApplication {
 
