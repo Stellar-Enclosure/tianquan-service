@@ -13,7 +13,7 @@ variables:
   STELLAR_DOCKERFILE: stellar-enclosure-tianquan-server/Dockerfile
   STELLAR_GENERATE_WORKER_PROBE: "false"
 
-publish-tianquan-contract:
+publish-tianquan-libraries:
   extends: .stellar-maven
   stage: publish
   needs:
@@ -23,52 +23,14 @@ publish-tianquan-contract:
   resource_group: nexus-maven
   variables:
     MAVEN_ARGS: ""
-    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianquan-contract"
+    STELLAR_MAVEN_MODULES: ".,:stellar-enclosure-tianquan-contract,:stellar-enclosure-tianquan-core,:stellar-enclosure-tianquan-starter"
     STELLAR_MAVEN_SKIP_TESTS: "false"
   rules:
     - if: '$CI_COMMIT_BRANCH == "dev"'
       changes:
         - pom.xml
         - stellar-enclosure-tianquan-contract/**/*
-  script:
-    - bash .stellar-ci/maven.sh library
-
-publish-tianquan-core:
-  extends: .stellar-maven
-  stage: publish
-  needs:
-    - stellar-ci-files
-    - job: publish-tianquan-contract
-      artifacts: false
-  resource_group: nexus-maven
-  variables:
-    MAVEN_ARGS: ""
-    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianquan-core"
-    STELLAR_MAVEN_SKIP_TESTS: "false"
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "dev"'
-      changes:
-        - pom.xml
         - stellar-enclosure-tianquan-core/**/*
-  script:
-    - bash .stellar-ci/maven.sh library
-
-publish-tianquan-starter:
-  extends: .stellar-maven
-  stage: publish
-  needs:
-    - stellar-ci-files
-    - job: publish-tianquan-core
-      artifacts: false
-  resource_group: nexus-maven
-  variables:
-    MAVEN_ARGS: ""
-    STELLAR_MAVEN_MODULES: ":stellar-enclosure-tianquan-starter"
-    STELLAR_MAVEN_SKIP_TESTS: "false"
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "dev"'
-      changes:
-        - pom.xml
         - stellar-enclosure-tianquan-starter/**/*
   script:
     - bash .stellar-ci/maven.sh library
