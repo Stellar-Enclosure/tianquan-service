@@ -49,7 +49,7 @@ public class Rbac3FlywayConfiguration {
                         oauthDdl.initialize(physical, yaml);
                     }
                 }
-                if (physical.containsKey("rbac_primary")) {
+                if (physical.containsKey("rbac_primary") || physical.containsKey("oauth_primary")) {
                     DataSource primary = rbacPrimary(physical, sharding);
                     Flyway flyway = Flyway.configure()
                             .configuration(buildRbac3Flyway(primary).getConfiguration())
@@ -74,7 +74,8 @@ public class Rbac3FlywayConfiguration {
         var primary = OutboxStorageTopology.singlePrimary(sharding);
         var configured = sharding.getDataSources().stream().map(source -> source.name())
                 .collect(java.util.stream.Collectors.toSet());
-        if (!"rbac_primary".equals(primary.name()) || !physical.keySet().equals(configured)
+        if ((!"rbac_primary".equals(primary.name()) && !"oauth_primary".equals(primary.name()))
+                || !physical.keySet().equals(configured)
                 || physical.get(primary.name()) == null) {
             throw new IllegalStateException("RBAC_SINGLE_PRIMARY_REQUIRED");
         }

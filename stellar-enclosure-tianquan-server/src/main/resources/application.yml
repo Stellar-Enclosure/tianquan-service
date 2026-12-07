@@ -327,13 +327,6 @@ egon:
               jdbc-url: ${TIANQUAN_SHOUBING_POSTGRES_URL:${spring.datasource.url}}
               username: ${TIANQUAN_SHOUBING_POSTGRES_USER:${spring.datasource.username}}
               password: ${TIANQUAN_SHOUBING_POSTGRES_PASSWORD:${spring.datasource.password}}
-            - name: rbac_primary
-              logical-name: rbac_primary
-              role: PRIMARY
-              driver-class-name: org.postgresql.Driver
-              jdbc-url: ${TIANQUAN_JIANSHEN_POSTGRES_URL:${spring.datasource.url}}
-              username: ${TIANQUAN_JIANSHEN_POSTGRES_USER:${spring.datasource.username}}
-              password: ${TIANQUAN_JIANSHEN_POSTGRES_PASSWORD:${spring.datasource.password}}
           tables: {}
         tenant-id:
           ignored-tables:

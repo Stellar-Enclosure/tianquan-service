@@ -41,12 +41,12 @@ public final class JianshenIamManagedDdlInitializer {
             runner.run(List.of(new EgonColaDdlTargetBO("rbac_primary", SCHEMA,
                     EgonColaDdlTargetBO.RoleEnum.MASTER_DATA, primary, manifest, fingerprint)));
         }
-        validate(primary, fingerprint, manifest);
+        validate(primary, fingerprint, manifest, !migrate);
         log.debug("Jianshen IAM managed DDL verified");
     }
 
     public static void validate(DataSource primary, String fingerprint, ObjectMapper mapper) {
-        validate(primary, fingerprint, manifest(mapper));
+        validate(primary, fingerprint, manifest(mapper), false);
     }
 
     private static EgonColaDdlManifestBO manifest(ObjectMapper mapper) {
@@ -81,7 +81,7 @@ public final class JianshenIamManagedDdlInitializer {
         }
     }
 
-    private static void validate(DataSource primary, String fingerprint, EgonColaDdlManifestBO manifest) {
+    private static void validate(DataSource primary, String fingerprint, EgonColaDdlManifestBO manifest, boolean allowLegacyRouteFingerprint) {
         try (var connection = primary.getConnection(); var statement = connection.createStatement()) {
             statement.setQueryTimeout(30);
             try (var rows = statement.executeQuery("""
@@ -90,7 +90,9 @@ public final class JianshenIamManagedDdlInitializer {
                     """)) {
                 for (var entry : manifest.scripts()) {
                     if (!rows.next() || !entry.version().equals(rows.getString(1)) || !entry.path().equals(rows.getString(2))
-                            || !entry.sha256().equals(rows.getString(3)) || !fingerprint.equals(rows.getString(4))
+                            || !entry.sha256().equals(rows.getString(3))
+                            || (!fingerprint.equals(rows.getString(4))
+                                    && !(allowLegacyRouteFingerprint && rows.getString(4) != null && !rows.getString(4).isBlank()))
                             || rows.getLong(5) != 0 || !"SQL".equals(rows.getString(6))) {
                         throw new IllegalStateException("JIANSHEN_IAM_DDL_HISTORY_MISMATCH");
                     }
