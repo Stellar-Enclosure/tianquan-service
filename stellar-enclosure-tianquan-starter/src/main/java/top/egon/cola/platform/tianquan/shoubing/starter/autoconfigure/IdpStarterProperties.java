@@ -20,7 +20,9 @@ import top.egon.cola.platform.tianquan.shoubing.contract.ServiceTokenContext;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -77,6 +79,12 @@ public class IdpStarterProperties {
      * <p>The sole RFC 8707 Resource URI of the current application.</p>
      */
     private URI resourceUri;
+
+    /**
+     * Additional RFC 8707 Resource URIs accepted by a consolidated multi-surface server
+     * (e.g. unified Tianquan serving both IdP and RBAC3 audiences).
+     */
+    private List<URI> additionalResourceUris = new ArrayList<>();
 
     /**
      * Fixed platform audience accepted by stateless USER access-token verification.
@@ -271,6 +279,34 @@ public class IdpStarterProperties {
      */
     public void setResourceUri(URI resourceUri) {
         this.resourceUri = resourceUri;
+    }
+
+    public List<URI> getAdditionalResourceUris() {
+        return additionalResourceUris;
+    }
+
+    public void setAdditionalResourceUris(List<URI> additionalResourceUris) {
+        this.additionalResourceUris = additionalResourceUris == null
+                ? new ArrayList<>() : new ArrayList<>(additionalResourceUris);
+    }
+
+    public Set<URI> acceptedResourceUris() {
+        java.util.LinkedHashSet<URI> accepted = new java.util.LinkedHashSet<>();
+        if (resourceUri != null) {
+            accepted.add(resourceUri);
+        }
+        if (additionalResourceUris != null) {
+            for (URI extra : additionalResourceUris) {
+                if (extra != null) {
+                    accepted.add(extra);
+                }
+            }
+        }
+        return Set.copyOf(accepted);
+    }
+
+    public boolean isAcceptedResourceUri(URI candidate) {
+        return candidate != null && acceptedResourceUris().contains(candidate);
     }
 
     public String getPlatformAudience() {

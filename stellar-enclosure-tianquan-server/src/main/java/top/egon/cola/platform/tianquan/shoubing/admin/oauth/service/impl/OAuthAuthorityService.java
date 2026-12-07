@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import lombok.RequiredArgsConstructor;
@@ -236,12 +237,22 @@ public class OAuthAuthorityService {
         return resolveTarget(caller.realm(), request, delegation, owner);
     }
 
-    /** Owner adapter for its fixed resource; external callers still require the dedicated SERVICE chain. */
+    /** Owner adapter for in-process unified Tianquan resources; external callers still require the dedicated SERVICE chain. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public IdentitySecurityStateResponse resolveOwnedResource(TrustedRealmBO realm, IdentitySecurityStateRequest request) {
         if (request == null || request.getPurpose() != IdentityStatePurpose.ACCESS_VALIDATION
-                || !properties.getResourceUri().equals(request.getExpectedResource())) {
+                || request.getExpectedResource() == null) {
             throw denied("AUTHORITY_LOCAL_TARGET_NOT_BOUND");
+        }
+        URI expectedResource = request.getExpectedResource();
+        if (!properties.isAcceptedResourceUri(expectedResource)) {
+            var platformRealm = managementRealms.platformRealm();
+            boolean registered = resources.findByResourceUri(platformRealm, expectedResource)
+                    .filter(value -> value.getStatus() == ResourceServerStatus.ACTIVE)
+                    .isPresent();
+            if (!registered) {
+                throw denied("AUTHORITY_LOCAL_TARGET_NOT_BOUND");
+            }
         }
         return resolveTarget(realm, request);
     }
@@ -349,12 +360,21 @@ public class OAuthAuthorityService {
     /** The local producer identity comes from the owner's registered resource, never event fields. */
     public IdentityAuditReceipt appendOwnedAudit(TrustedRealmBO realm, TokenUsageAuditEvent event) {
         Objects.requireNonNull(realm, "realm").validateTrustedPartition();
-        if (event == null || !properties.getResourceUri().toASCIIString().equals(event.resource())
+        if (event == null || event.resource() == null || event.resource().isBlank()
                 || !realm.getIssuer().equals(event.issuer())) { throw denied("AUTHORITY_LOCAL_AUDIT_NOT_BOUND"); }
+        URI eventResource;
+        try {
+            eventResource = URI.create(event.resource());
+        } catch (IllegalArgumentException invalid) {
+            throw denied("AUTHORITY_LOCAL_AUDIT_NOT_BOUND");
+        }
         var platformRealm = managementRealms.platformRealm();
-        var resource = resources.findByResourceUri(platformRealm, properties.getResourceUri())
-                .filter(value -> value.getStatus() == ResourceServerStatus.ACTIVE
-                        && properties.getResourceUri().equals(value.getResourceUri()))
+        var resource = resources.findByResourceUri(platformRealm, eventResource)
+                .filter(value -> value.getStatus() == ResourceServerStatus.ACTIVE)
+                .or(() -> properties.isAcceptedResourceUri(eventResource)
+                        ? resources.findByResourceUri(platformRealm, properties.getResourceUri())
+                                .filter(value -> value.getStatus() == ResourceServerStatus.ACTIVE)
+                        : Optional.empty())
                 .orElseThrow(() -> denied("AUTHORITY_LOCAL_RESOURCE_NOT_ACTIVE"));
         Long ownerPk = resource.getManagementClientPk();
         if (ownerPk == null || ownerPk <= 0) { throw denied("AUTHORITY_LOCAL_CLIENT_NOT_ACTIVE"); }

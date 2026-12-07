@@ -143,10 +143,10 @@ public final class TenantIngressContextFilter extends OncePerRequestFilter {
             errors.write(request, response, IDENTITY_MISMATCH);
             return null;
         }
-        var route = TenantIngressRoutePolicy.route(properties.getReceiver(), app, request.getMethod(), path);
+        var route = TenantIngressRoutePolicy.route(properties.allReceivers(), app, request.getMethod(), path);
         if (route == null) {
             boolean wrongApp = TenantIngressRoutePolicy.routeForAnotherApp(
-                    properties.getReceiver(), app, request.getMethod(), path);
+                    properties.allReceivers(), app, request.getMethod(), path);
             errors.write(request, response, wrongApp ? IDENTITY_MISMATCH : NOT_FOUND);
             return null;
         }
@@ -175,7 +175,7 @@ public final class TenantIngressContextFilter extends OncePerRequestFilter {
             errors.write(request, response, UNTRUSTED);
             return null;
         }
-        var route = TenantIngressRoutePolicy.route(properties.getReceiver(), app, request.getMethod(), path);
+        var route = TenantIngressRoutePolicy.route(properties.allReceivers(), app, request.getMethod(), path);
         if (!TenantIngressProbeGrantVO.permittedRoute(request, route)) {
             errors.write(request, response, NOT_FOUND);
             return null;

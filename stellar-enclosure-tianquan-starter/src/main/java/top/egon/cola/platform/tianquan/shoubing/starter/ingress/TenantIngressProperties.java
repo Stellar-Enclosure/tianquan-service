@@ -31,13 +31,38 @@ public class TenantIngressProperties {
     private URI feedAudience;
     @Builder.Default
     private ControlProperties control = new ControlProperties();
+    @Builder.Default
+    private List<TenantIngressReceiverEnum> additionalReceivers = List.of();
 
     /** Keeps the pre-control constructor available to callers of the existing Starter. */
     public TenantIngressProperties(boolean enabled, TenantIngressReceiverEnum receiver, List<String> trustedPeerCidrs,
             String instanceId, URI feedUrl, String feedRegistrationId, URI feedCredentialIssuer,
             String feedControlTenantId, URI feedAudience) {
         this(enabled, receiver, trustedPeerCidrs, instanceId, feedUrl, feedRegistrationId, feedCredentialIssuer,
-                feedControlTenantId, feedAudience, new ControlProperties());
+                feedControlTenantId, feedAudience, new ControlProperties(), List.of());
+    }
+
+    /** Keeps the pre-additionalReceivers constructor available to callers of the existing Starter. */
+    public TenantIngressProperties(boolean enabled, TenantIngressReceiverEnum receiver, List<String> trustedPeerCidrs,
+            String instanceId, URI feedUrl, String feedRegistrationId, URI feedCredentialIssuer,
+            String feedControlTenantId, URI feedAudience, ControlProperties control) {
+        this(enabled, receiver, trustedPeerCidrs, instanceId, feedUrl, feedRegistrationId, feedCredentialIssuer,
+                feedControlTenantId, feedAudience, control, List.of());
+    }
+
+    public List<TenantIngressReceiverEnum> allReceivers() {
+        java.util.ArrayList<TenantIngressReceiverEnum> all = new java.util.ArrayList<>();
+        if (receiver != null) {
+            all.add(receiver);
+        }
+        if (additionalReceivers != null) {
+            for (TenantIngressReceiverEnum extra : additionalReceivers) {
+                if (extra != null && !all.contains(extra)) {
+                    all.add(extra);
+                }
+            }
+        }
+        return List.copyOf(all);
     }
 
     @Data

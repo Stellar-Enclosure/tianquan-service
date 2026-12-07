@@ -626,7 +626,8 @@ public class IdpStarterAutoConfiguration {
         if (projection.getJwksFile() != null && !manager.usesProjectedTrust()) {
             throw new IllegalStateException("IDP_PROJECTED_JWKS_UNAVAILABLE");
         }
-        return IdpJwtVerifier.createDatabaseConfigured(properties.getResourceUri(), clock, manager,
+        return IdpJwtVerifier.createDatabaseConfigured(properties.getResourceUri(),
+                properties.acceptedResourceUris(), clock, manager,
                 revocations, converter, observations);
     }
 

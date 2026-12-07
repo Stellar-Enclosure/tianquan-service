@@ -64,9 +64,28 @@ final class TenantIngressRoutePolicy {
         return PORTAL_DIRECTORY.equals(path) || PORTAL_PROFILE.equals(path) || segmentPrefix(path, PORTAL_AVATAR);
     }
 
+    static boolean routeForAnotherApp(java.util.List<TenantIngressReceiverEnum> receivers, String app, String method, String path) {
+        for (TenantIngressReceiverEnum receiver : receivers) {
+            if (routeForAnotherApp(receiver, app, method, path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean routeForAnotherApp(TenantIngressReceiverEnum receiver, String app, String method, String path) {
         return TenantIngressFormats.WEB_APPS.stream().filter(candidate -> !candidate.equals(app))
                 .anyMatch(candidate -> route(receiver, candidate, method, path) != null);
+    }
+
+    static RouteVO route(java.util.List<TenantIngressReceiverEnum> receivers, String app, String method, String path) {
+        for (TenantIngressReceiverEnum receiver : receivers) {
+            RouteVO matched = route(receiver, app, method, path);
+            if (matched != null) {
+                return matched;
+            }
+        }
+        return null;
     }
 
     static RouteVO route(TenantIngressReceiverEnum receiver, String app, String method, String path) {

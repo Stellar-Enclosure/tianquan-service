@@ -80,6 +80,7 @@ public final class IdpJwtVerifier {
     private final LegacyIssuerCutoverPolicy legacyIssuerCutoverPolicy;
     @Qualifier("idpObservedVerificationComponent")
     private final IdpObservedVerificationComponent observations;
+    private volatile Set<URI> acceptedResourceUris = Set.of();
 
     /** Keeps the former stateful constructor as a source-compatible legacy adapter. */
     public IdpJwtVerifier(
@@ -160,6 +161,13 @@ public final class IdpJwtVerifier {
     public static IdpJwtVerifier createDatabaseConfigured(URI resource, Clock clock,
             TenantIssuerAuthenticationManagerComponent manager, OAuthRevocationReader revocations,
             VerifiedPrincipalConverter converter, IdpObservedVerificationComponent observations) {
+        return createDatabaseConfigured(resource, Set.of(), clock, manager, revocations, converter, observations);
+    }
+
+    /** Formal resource-server path supporting additional accepted audiences (e.g. consolidated IAM host). */
+    public static IdpJwtVerifier createDatabaseConfigured(URI resource, Set<URI> additionalResources, Clock clock,
+            TenantIssuerAuthenticationManagerComponent manager, OAuthRevocationReader revocations,
+            VerifiedPrincipalConverter converter, IdpObservedVerificationComponent observations) {
         validResource(resource);
         Objects.requireNonNull(clock, "clock");
         if (manager == null || !manager.isConfigured()) {
@@ -168,9 +176,33 @@ public final class IdpJwtVerifier {
         if (observations == null || !observations.enabled()) {
             throw new IllegalStateException("IDENTITY_DURABLE_AUDIT_REQUIRED");
         }
-        return new IdpJwtVerifier(null, null, null, null, resource, null, clock, manager,
+        java.util.LinkedHashSet<URI> accepted = new java.util.LinkedHashSet<>();
+        accepted.add(resource);
+        if (additionalResources != null) {
+            for (URI extra : additionalResources) {
+                if (extra != null) {
+                    validResource(extra);
+                    accepted.add(extra);
+                }
+            }
+        }
+        IdpJwtVerifier verifier = new IdpJwtVerifier(null, null, null, null, resource, null, clock, manager,
                 Objects.requireNonNull(revocations, "revocations"), Objects.requireNonNull(converter, "converter"),
                 null, observations);
+        verifier.acceptedResourceUris = Set.copyOf(accepted);
+        return verifier;
+    }
+
+    private URI matchAcceptedResource(Set<String> audiences) {
+        if (resourceUri != null && audiences.contains(resourceUri.toASCIIString())) {
+            return resourceUri;
+        }
+        for (URI extra : acceptedResourceUris) {
+            if (audiences.contains(extra.toASCIIString())) {
+                return extra;
+            }
+        }
+        return null;
     }
 
     /** Verifies USER credentials, completing the enabled usage handoff before returning. */
@@ -217,8 +249,10 @@ public final class IdpJwtVerifier {
                         return null;
                     }
                     String issuer = proof.getTrustedIssuer().issuer().toASCIIString();
-                    if (legacyIssuer.toASCIIString().equals(issuer) && audiences.contains(resourceUri.toASCIIString())) {
-                        return resourceUri;
+                    URI matched = matchAcceptedResource(audiences);
+                    if (legacyIssuer.toASCIIString().equals(issuer) && matched != null) {
+                        target.set(new UserObservationTargetVO(legacyIssuer, matched));
+                        return matched;
                     }
                     for (var delegated : delegatedUsers) {
                         if (delegated.issuer().toASCIIString().equals(issuer) && delegated.clientId().equals(clientId)
@@ -466,7 +500,8 @@ public final class IdpJwtVerifier {
                 return new AccessTokenVerification.Invalid<>("JWT_PRINCIPAL_TYPE_INVALID");
             }
             Set<String> audiences = verifiedAudiences(jwt);
-            if (userResourceSelector == null && !audiences.contains(resourceUri.toASCIIString())) {
+            URI matchedResource = matchAcceptedResource(audiences);
+            if (userResourceSelector == null && matchedResource == null) {
                 throw new InvalidTokenException("JWT_AUDIENCE_INVALID");
             }
             String clientId = claim(jwt, IdpClaimNames.CLIENT_ID);
@@ -497,14 +532,16 @@ public final class IdpJwtVerifier {
                 }
                 long serviceResourceVersion = number(jwt, IdpClaimNames.RESOURCE_VERSION);
                 if (resourceStates != null) { verifyResource(serviceResourceVersion); }
-                principal = verifiedPrincipalConverter.toServicePrincipal(jwt, resourceUri);
+                principal = verifiedPrincipalConverter.toServicePrincipal(jwt, matchedResource != null ? matchedResource : resourceUri);
             } else {
                 throw new InvalidTokenException("JWT_PRINCIPAL_TYPE_INVALID");
             }
             OAuthRevocationReader.Result result;
             try {
-                result = selectedResource == null ? revocationReader.check(verified)
-                        : revocationReader.checkForIngress(verified, selectedResource);
+                URI checkResource = selectedResource != null ? selectedResource : matchedResource;
+                result = checkResource == null || checkResource.equals(resourceUri)
+                        ? revocationReader.check(verified)
+                        : revocationReader.checkForIngress(verified, checkResource);
             } catch (RuntimeException unavailable) {
                 return new AccessTokenVerification.Unavailable<>(
                         "OAUTH_SECURITY_STATE_UNAVAILABLE");
