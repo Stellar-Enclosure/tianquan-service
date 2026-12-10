@@ -59,7 +59,7 @@ public final class HttpDdcCatalogGateway implements DdcCatalogGateway {
         try {
             return Objects.requireNonNull(operation.get(), "catalog result");
         } catch (DdcLogicalCatalogException failure) {
-            if (failure.code() != top.egon.cola.component.tianshu.api.catalog.CatalogFailureCodeEnum.PERMISSION_DENIED) {
+            if (!"PERMISSION_DENIED".equals(failure.code().name())) {
                 log.warn("Logical catalog call failed: code={} message={}", failure.code(), failure.getMessage());
             }
             throw new Rbac3RuleViolation(switch (failure.code()) {
