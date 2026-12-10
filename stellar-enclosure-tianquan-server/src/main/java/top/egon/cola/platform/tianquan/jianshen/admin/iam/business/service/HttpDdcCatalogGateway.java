@@ -59,6 +59,9 @@ public final class HttpDdcCatalogGateway implements DdcCatalogGateway {
         try {
             return Objects.requireNonNull(operation.get(), "catalog result");
         } catch (DdcLogicalCatalogException failure) {
+            if (failure.code() != top.egon.cola.component.tianshu.api.catalog.CatalogFailureCodeEnum.PERMISSION_DENIED) {
+                log.warn("Logical catalog call failed: code={} message={}", failure.code(), failure.getMessage());
+            }
             throw new Rbac3RuleViolation(switch (failure.code()) {
                 case UNAUTHENTICATED -> "SERVICE_IDENTITY_DENIED";
                 case PERMISSION_DENIED -> "PERMISSION_DENIED";
@@ -69,6 +72,7 @@ public final class HttpDdcCatalogGateway implements DdcCatalogGateway {
         } catch (IllegalArgumentException invalid) {
             throw new Rbac3RuleViolation("REQUEST_INVALID");
         } catch (RuntimeException unavailable) {
+            log.warn("Logical catalog call runtime failure: {}", unavailable.toString());
             throw new Rbac3RuleViolation("DIRECTORY_RUNTIME_UNAVAILABLE");
         }
     }

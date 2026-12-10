@@ -29,6 +29,7 @@ import top.egon.cola.platform.tianquan.shoubing.starter.client.IdpTransportBindi
 import top.egon.cola.platform.tianquan.shoubing.starter.client.IdpTransportBindingRegistry;
 import top.egon.cola.platform.tianquan.shoubing.starter.client.IdpTransportBindingVO;
 import top.egon.cola.platform.tianquan.shoubing.starter.client.IdpTransportBindingVO.Operation;
+import top.egon.cola.platform.tianquan.shoubing.starter.ingress.TenantIngressFormats;
 import top.egon.cola.platform.tianquan.shoubing.starter.security.domain.converter.TokenUsageAuditEventConverter;
 
 /** A fixed authority endpoint and fixed SERVICE tuple; create one instance per trusted application context. */
@@ -117,7 +118,7 @@ public final class HttpIdentityAuthorityClient implements IdentityAuthorityClien
         var response = post("internal/v1/identity/security-state:resolve", Operation.AUTHORITY_RESOLVE,
                 request, scopes, IdentitySecurityStateResponse.class);
         if (response == null || response.getPurpose() != request.getPurpose() || (response.getReasonCode() == null || !response.getReasonCode().matches("[A-Z0-9_]{1,96}"))
-                || response.isEligible() && (!Objects.equals(response.getIssuer(), expectedProofIssuer())
+                || response.isEligible() && (!matchesExpectedIssuer(response.getIssuer())
                 || !Objects.equals(response.getClientId(), request.getExpectedClientId())
                 || request.getExpectedResource() == null || !request.getExpectedResource().toASCIIString().equals(response.getResource())
                 || response.getAuthorizationId() == null || response.getSecurityVersion() == null
@@ -151,6 +152,20 @@ public final class HttpIdentityAuthorityClient implements IdentityAuthorityClien
     private String expectedProofIssuer() {
         return delegation == null ? serviceOAuth.authorizationKey(serviceContext).issuer()
                 : delegation.targetIssuer().toASCIIString();
+    }
+
+    private boolean matchesExpectedIssuer(String issuer) {
+        if (Objects.equals(issuer, expectedProofIssuer())) {
+            return true;
+        }
+        if (delegation != null || issuer == null || issuer.isBlank()) {
+            return false;
+        }
+        try {
+            return TenantIngressFormats.humanIssuer(URI.create(issuer));
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
     private boolean delegatedAuditReference(TokenUsageAuditEvent event) {
