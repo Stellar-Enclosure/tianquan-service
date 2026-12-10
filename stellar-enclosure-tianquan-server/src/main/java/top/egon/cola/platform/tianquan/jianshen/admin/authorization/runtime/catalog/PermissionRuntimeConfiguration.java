@@ -118,14 +118,25 @@ public class PermissionRuntimeConfiguration {
                         throw new AuthorizationDeniedException("APPLICATION_BINDING_DENIED");
                     }
                     var snapshot = fresh ? snapshots.currentFresh(proof) : snapshots.current(proof);
-                    if (!systemCode.equals(snapshot.systemCode())) {
+                    if (!systemCode.equals(snapshot.systemCode()) && snapshot.permissionSnapshot() != null) {
+                        var ps = snapshot.permissionSnapshot();
+                        var oldScope = ps.catalogScope();
+                        var alignedScope = new top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope(
+                                oldScope.catalogScopeId(), oldScope.tenantId(), oldScope.businessCode(),
+                                systemCode, oldScope.namespaceCode(), oldScope.environment());
+                        var oldArc = ps.activeRoleContext();
+                        var alignedArc = new top.egon.cola.platform.tianquan.jianshen.contract.permission.EffectivePermissionSnapshot.ActiveRoleContext(
+                                systemCode, oldArc.rootRoleIds(), oldArc.effectiveRoleIds());
+                        var alignedPs = new top.egon.cola.platform.tianquan.jianshen.contract.permission.EffectivePermissionSnapshot(
+                                ps.issuer(), ps.subject(), alignedScope, ps.catalogVersion(), ps.authVersion(),
+                                ps.policyVersion(), alignedArc, ps.permissionCodes(), ps.snapshotExpiresAt());
                         return new SystemAuthorizationSnapshot(
                                 snapshot.tenantId(), snapshot.identitySub(), snapshot.rbac3UserId(), systemCode,
                                 snapshot.authVersion(), snapshot.policyVersion(), snapshot.activeRoleIds(),
                                 snapshot.activeRoles(), snapshot.landingRouteCode(), snapshot.permissions(),
                                 snapshot.resourceCodes(), snapshot.dataScopes(), snapshot.fieldPolicies(),
                                 snapshot.checksum(), snapshot.generatedAt(), snapshot.expiresAt(),
-                                snapshot.permissionSnapshot(), snapshot.policyBinding());
+                                alignedPs, snapshot.policyBinding());
                     }
                     return snapshot;
                 } catch (RuntimeException failed) { throw translate(failed); }

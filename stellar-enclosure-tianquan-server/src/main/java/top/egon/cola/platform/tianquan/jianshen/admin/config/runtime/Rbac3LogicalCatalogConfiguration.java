@@ -143,7 +143,11 @@ class Rbac3LogicalCatalogConfiguration {
     private static void requireTenantAgreement(String tenant) {
         var incoming = TenantContext.currentOrNull();
         var projection = CatalogProjectionTenantContext.currentOrNull();
-        if ((incoming != null && !tenant.equals(incoming.effectiveTenantId()))
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        boolean crossTenantServiceProjection = projection != null
+                && authentication instanceof top.egon.cola.platform.tianquan.shoubing.starter.security.IdpAuthenticationToken token
+                && token.getPrincipal() instanceof top.egon.cola.platform.tianquan.shoubing.contract.ServiceIdentityPrincipal;
+        if ((!crossTenantServiceProjection && incoming != null && !tenant.equals(incoming.effectiveTenantId()))
                 || (projection != null && !tenant.equals(projection))) {
             throw new Rbac3RuleViolation("PERMISSION_DENIED");
         }
