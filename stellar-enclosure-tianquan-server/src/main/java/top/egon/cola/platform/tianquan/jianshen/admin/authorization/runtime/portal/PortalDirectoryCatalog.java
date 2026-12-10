@@ -30,7 +30,7 @@ import top.egon.cola.platform.tianquan.jianshen.core.rule.Rbac3RuleViolation;
 @ConditionalOnProperty(prefix = "egon.tianquan-jianshen.portal-directory", name = "enabled", havingValue = "true")
 public class PortalDirectoryCatalog {
 
-    static final Duration DIRECTORY_TTL = Duration.ofSeconds(30);
+    static final Duration DIRECTORY_TTL = Duration.ofMinutes(5);
     private static final Duration CACHE_TTL = Duration.ofSeconds(5);
     private static final Duration CONFIRMATION_TIMEOUT = Duration.ofSeconds(5);
     private static final int WORKERS = 4;

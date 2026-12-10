@@ -67,7 +67,6 @@ public class PortalDirectoryService {
         if (!before.subject().equals(after.subject()) || !before.candidates().equals(after.candidates())) {
             throw new Rbac3RuleViolation("AUTH_RUNTIME_VERSION_CONFLICT");
         }
-        expiry = earliest(expiry, after.observedAt().plus(confirmed.lifetimeRemaining()));
         for (var candidate : before.candidates()) {
             if (allowed.contains(candidate.applicationCode()) && candidate.validUntil() != null) {
                 expiry = earliest(expiry, candidate.validUntil());

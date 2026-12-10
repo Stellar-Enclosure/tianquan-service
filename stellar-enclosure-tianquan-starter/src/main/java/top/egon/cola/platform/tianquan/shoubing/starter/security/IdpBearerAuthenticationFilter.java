@@ -169,8 +169,12 @@ public final class IdpBearerAuthenticationFilter extends OncePerRequestFilter {
         var ingress = TenantIngressRequestContextVO.find(request)
                 .filter(context -> context.routeKind() == TenantIngressRouteKindEnum.BUSINESS)
                 .orElse(null);
+        IdpEndpointAuthenticationPolicy.Requirement policyRequirement = endpointAuthenticationPolicy.requirement(request);
         IdpEndpointAuthenticationPolicy.Requirement requirement = ingress == null
-                ? endpointAuthenticationPolicy.requirement(request) : IdpEndpointAuthenticationPolicy.Requirement.USER;
+                ? policyRequirement
+                : (policyRequirement == IdpEndpointAuthenticationPolicy.Requirement.PUBLIC
+                        || policyRequirement == IdpEndpointAuthenticationPolicy.Requirement.DENY
+                        ? policyRequirement : IdpEndpointAuthenticationPolicy.Requirement.USER);
         if (requirement == IdpEndpointAuthenticationPolicy.Requirement.DENY) {
             preAuthenticationFailure(request, response, "ENDPOINT_AUTHENTICATION_POLICY_INVALID");
             return;
