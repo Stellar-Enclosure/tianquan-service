@@ -22,7 +22,7 @@ import top.egon.cola.platform.tianquan.shoubing.contract.state.IdentityAuditRece
 import top.egon.cola.platform.tianquan.shoubing.contract.state.IdentitySecurityStateRequest;
 import top.egon.cola.platform.tianquan.shoubing.contract.state.IdentitySecurityStateResponse;
 import top.egon.cola.platform.tianquan.shoubing.core.audit.TokenUsageAuditEvent;
-import top.egon.cola.platform.tianquan.shoubing.core.token.OAuthKeyStatusEnum;
+import top.egon.cola.platform.tianquan.shoubing.admin.token.domain.enums.OAuthKeyStatusEnum;
 import top.egon.cola.platform.tianquan.shoubing.starter.security.DynamicHumanIssuerTrustProvider;
 import top.egon.cola.platform.tianquan.shoubing.starter.security.TrustedIssuerRegistry;
 import top.egon.cola.platform.tianquan.shoubing.starter.state.IdentityAuthorityClient;
@@ -90,7 +90,7 @@ public class OAuthLocalAuthorityConfiguration {
                     TrustedIssuerRegistry.Status.ACTIVE, Math.max(1L, realm.getTrustVersion()));
             JWKSource<SecurityContext> jwkSource = (selector, ctx) -> {
                 var now = clock.instant();
-                var keys = signingKeys.findByStatuses(realm, VERIFICATION_KEY_STATUSES, 0L, 16);
+                var keys = signingKeys.findByStatuses(realm, VERIFICATION_KEY_STATUSES, 0L, 8);
                 List<JWK> publicKeys = new java.util.ArrayList<>();
                 for (var key : keys) {
                     if (key.getStatus() == OAuthKeyStatusEnum.ACTIVE

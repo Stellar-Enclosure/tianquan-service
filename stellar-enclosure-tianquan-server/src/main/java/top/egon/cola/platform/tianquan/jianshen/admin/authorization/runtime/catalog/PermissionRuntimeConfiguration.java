@@ -37,7 +37,9 @@ public class PermissionRuntimeConfiguration {
         var emf = emfProvider.getIfAvailable(defaultEmfProvider::getIfAvailable);
         if (emf != null) {
             service.setTenantScopeResolver((tenantId, template) -> {
-                try (var em = emf.createEntityManager()) {
+                jakarta.persistence.EntityManager em = null;
+                try {
+                    em = emf.createEntityManager();
                     @SuppressWarnings("unchecked")
                     java.util.List<Object[]> rows = em.createNativeQuery("""
                             select id, tenant_id, business_code, application_code, namespace_code, environment
@@ -60,6 +62,10 @@ public class PermissionRuntimeConfiguration {
                             String.valueOf(row[3]), String.valueOf(row[4]), String.valueOf(row[5])));
                 } catch (RuntimeException failure) {
                     return java.util.Optional.empty();
+                } finally {
+                    if (em != null && em.isOpen()) {
+                        em.close();
+                    }
                 }
             });
         }
