@@ -20,6 +20,7 @@ import top.egon.cola.platform.tianquan.shoubing.starter.state.IdentityAuthorityC
 
 @Configuration(value = "permissionRuntimeConfiguration", proxyBeanMethods = false)
 @EnableConfigurationProperties(PermissionRuntimeProperties.class)
+@lombok.extern.slf4j.Slf4j
 public class PermissionRuntimeConfiguration {
     @Bean("permissionRuntimeProofService")
     PermissionRuntimeProofService permissionRuntimeProofService(PermissionRuntimeProperties properties,
@@ -30,11 +31,10 @@ public class PermissionRuntimeConfiguration {
             @Qualifier("identityAuthorityClientResolver") IdentityAuthorityClientResolver authority,
             @Qualifier("verifiedPrincipalConverter") VerifiedPrincipalConverter converter,
             @Qualifier("idpObservedVerificationComponent") IdpObservedVerificationComponent observations,
-            @Qualifier("jianshenEntityManagerFactory") org.springframework.beans.factory.ObjectProvider<jakarta.persistence.EntityManagerFactory> emfProvider,
-            org.springframework.beans.factory.ObjectProvider<jakarta.persistence.EntityManagerFactory> defaultEmfProvider) {
+            @Qualifier("entityManagerFactory") org.springframework.beans.factory.ObjectProvider<jakarta.persistence.EntityManagerFactory> emfProvider) {
         var service = PermissionRuntimeProofService.createConfigured(properties, clock, issuers, registry, authority, converter,
                 observations, idpProperties.getRevocationCache());
-        var emf = emfProvider.getIfAvailable(defaultEmfProvider::getIfAvailable);
+        var emf = emfProvider.getIfAvailable();
         if (emf != null) {
             service.setTenantScopeResolver((tenantId, template) -> {
                 jakarta.persistence.EntityManager em = null;
@@ -71,6 +71,8 @@ public class PermissionRuntimeConfiguration {
                             scope, String.valueOf(row[6]), String.valueOf(row[7]).trim(),
                             String.valueOf(row[8]).trim(), String.valueOf(row[9]).trim()));
                 } catch (RuntimeException failure) {
+                    log.warn("Dynamic tenant scope lookup failed for tenant={} app={} producer={}: {}",
+                            tenantId, template.scope().applicationCode(), template.producerId(), failure.getMessage());
                     return java.util.Optional.empty();
                 } finally {
                     if (em != null && em.isOpen()) {
@@ -115,7 +117,17 @@ public class PermissionRuntimeConfiguration {
                     if (!matchesLocalSystemCode(proof.binding().scope().applicationCode(), systemCode)) {
                         throw new AuthorizationDeniedException("APPLICATION_BINDING_DENIED");
                     }
-                    return fresh ? snapshots.currentFresh(proof) : snapshots.current(proof);
+                    var snapshot = fresh ? snapshots.currentFresh(proof) : snapshots.current(proof);
+                    if (!systemCode.equals(snapshot.systemCode())) {
+                        return new SystemAuthorizationSnapshot(
+                                snapshot.tenantId(), snapshot.identitySub(), snapshot.rbac3UserId(), systemCode,
+                                snapshot.authVersion(), snapshot.policyVersion(), snapshot.activeRoleIds(),
+                                snapshot.activeRoles(), snapshot.landingRouteCode(), snapshot.permissions(),
+                                snapshot.resourceCodes(), snapshot.dataScopes(), snapshot.fieldPolicies(),
+                                snapshot.checksum(), snapshot.generatedAt(), snapshot.expiresAt(),
+                                snapshot.permissionSnapshot(), snapshot.policyBinding());
+                    }
+                    return snapshot;
                 } catch (RuntimeException failed) { throw translate(failed); }
             }
         };
