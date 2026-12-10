@@ -59,7 +59,7 @@ public class OAuthLocalAuthorityConfiguration {
     @Primary
     DynamicHumanIssuerTrustProvider localDynamicHumanIssuerTrustProvider(
             @Qualifier("tenantIssuerService") TenantIssuerService issuers,
-            @Qualifier("oauthSigningKeyRepository") OAuthSigningKeyRepository signingKeys,
+            @Qualifier("oAuthSigningKeyRepository") OAuthSigningKeyRepository signingKeys,
             @Qualifier("idpClock") Clock clock) {
         return issuer -> {
             if (issuer == null || issuer.isBlank()) {
