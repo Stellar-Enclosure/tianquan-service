@@ -70,7 +70,9 @@ public final class TenantIssuerAuthenticationManagerComponent {
     @Qualifier("projectedJwksTrustStore")
     private final ProjectedJwksTrustStore projectedTrustStore;
     private final ConcurrentMap<String, CachedIssuerManager> managers = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, CachedIssuerManager> dynamicManagers = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CachedIssuerManager> refreshProofManagers = new ConcurrentHashMap<>();
+    private volatile DynamicHumanIssuerTrustProvider dynamicHumanIssuerTrustProvider;
     private volatile BoundedJwkSetCache jwksCache;
     private volatile RestOperations jwksRestOperations;
     private volatile AuthenticationManagerResolver<String> trustedManagerResolver;
@@ -93,6 +95,10 @@ public final class TenantIssuerAuthenticationManagerComponent {
     }
 
     public boolean usesProjectedTrust() { return projectedTrustStore != null; }
+
+    public void setDynamicHumanIssuerTrustProvider(DynamicHumanIssuerTrustProvider provider) {
+        this.dynamicHumanIssuerTrustProvider = provider;
+    }
 
     public synchronized void initialize() {
         if (trustedManagerResolver != null) {
@@ -139,9 +145,19 @@ public final class TenantIssuerAuthenticationManagerComponent {
         SignedJWT parsed = parseSignedToken(token);
         rejectUntrustedHeaders(parsed);
         String unverifiedIssuer = unverifiedIssuer(parsed);
-        TrustedIssuerVO trustedIssuer = trustedIssuerRegistry.findByIssuer(unverifiedIssuer)
-                .orElseThrow(() -> new InvalidIssuerException("JWT_ISSUER_UNTRUSTED"));
-        AuthenticationManager manager = trustedManagerResolver.resolve(unverifiedIssuer);
+        TrustedIssuerVO trustedIssuer = trustedIssuerRegistry.findByIssuer(unverifiedIssuer).orElse(null);
+        AuthenticationManager manager;
+        if (trustedIssuer != null) {
+            manager = trustedManagerResolver.resolve(unverifiedIssuer);
+        } else {
+            var provider = this.dynamicHumanIssuerTrustProvider;
+            var dynamic = provider == null ? null : provider.resolve(unverifiedIssuer).orElse(null);
+            if (dynamic == null) {
+                throw new InvalidIssuerException("JWT_ISSUER_UNTRUSTED");
+            }
+            trustedIssuer = dynamic.issuer();
+            manager = resolveDynamicManager(unverifiedIssuer, dynamic);
+        }
         if (manager == null) {
             throw new InvalidIssuerException("JWT_ISSUER_UNTRUSTED");
         }
@@ -217,6 +233,54 @@ public final class TenantIssuerAuthenticationManagerComponent {
         }
         try { return java.time.Instant.ofEpochSecond(value.longValue()); }
         catch (java.time.DateTimeException invalid) { throw new InvalidIssuerException("JWT_NUMERIC_DATE_INVALID", invalid); }
+    }
+
+    private AuthenticationManager resolveDynamicManager(String issuer,
+            DynamicHumanIssuerTrustProvider.ResolvedDynamicIssuer dynamic) {
+        TrustedIssuerVO trusted = dynamic.issuer();
+        if (dynamicManagers.size() > 256 && !dynamicManagers.containsKey(issuer)) {
+            dynamicManagers.clear();
+        }
+        return dynamicManagers.compute(issuer, (key, current) -> {
+            if (current != null && current.trustVersion() == trusted.trustVersion()
+                    && current.jwksUri().equals(trusted.jwksUri())) {
+                return current;
+            }
+            return new CachedIssuerManager(
+                    trusted.trustVersion(),
+                    trusted.jwksUri(),
+                    dynamicManager(trusted, dynamic.jwkSource()));
+        }).authenticationManager();
+    }
+
+    private AuthenticationManager dynamicManager(TrustedIssuerVO trusted,
+            com.nimbusds.jose.jwk.source.JWKSource<com.nimbusds.jose.proc.SecurityContext> source) {
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSource(source).jwsAlgorithm(SignatureAlgorithm.RS256)
+                .jwtProcessorCustomizer(processor -> {
+                    processor.setJWSTypeVerifier(new com.nimbusds.jose.proc.DefaultJOSEObjectTypeVerifier<>(
+                            new com.nimbusds.jose.JOSEObjectType("at+jwt")));
+                    var delegate = processor.getJWSVerifierFactory();
+                    processor.setJWSVerifierFactory(new com.nimbusds.jose.proc.JWSVerifierFactory() {
+                        @Override public com.nimbusds.jose.JWSVerifier createJWSVerifier(com.nimbusds.jose.JWSHeader header,
+                                java.security.Key key) throws com.nimbusds.jose.JOSEException {
+                            return new ObservedJwsVerifier(delegate.createJWSVerifier(header, key), metrics, metricFailureLogged);
+                        }
+                        @Override public java.util.Set<com.nimbusds.jose.JWSAlgorithm> supportedJWSAlgorithms() {
+                            return delegate.supportedJWSAlgorithms();
+                        }
+                        @Override public com.nimbusds.jose.jca.JCAContext getJCAContext() {
+                            return delegate.getJCAContext();
+                        }
+                    });
+                }).build();
+        JwtTimestampValidator timestamps = new JwtTimestampValidator(properties.getClockSkew());
+        timestamps.setClock(clock);
+        List<OAuth2TokenValidator<Jwt>> validators = List.of(
+                new JwtIssuerValidator(trusted.issuer().toASCIIString()),
+                timestamps,
+                jwt -> validateJwtHeadersAndTimes(jwt, trusted));
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(validators));
+        return new JwtAuthenticationProvider(decoder)::authenticate;
     }
 
     private AuthenticationManager resolveTrustedManager(String issuer) {

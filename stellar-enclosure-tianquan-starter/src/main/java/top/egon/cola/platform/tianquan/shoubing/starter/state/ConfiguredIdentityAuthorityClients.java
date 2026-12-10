@@ -19,6 +19,7 @@ import top.egon.cola.platform.tianquan.shoubing.starter.security.TrustedIssuerRe
 public final class ConfiguredIdentityAuthorityClients implements IdentityAuthorityClientResolver {
     private final Map<AuthorityBinding, IdentityAuthorityClient> clients;
     private final URI defaultResource;
+    private final IdentityAuthorityClient multiTenantHumanFallback;
 
     public ConfiguredIdentityAuthorityClients(IdentityAuthorityProperties properties, IdpStarterProperties starter,
             TrustedIssuerRegistry issuers, IdpServiceOAuth2Client serviceOAuth, ObjectMapper mapper) {
@@ -37,6 +38,8 @@ public final class ConfiguredIdentityAuthorityClients implements IdentityAuthori
             throw new IllegalStateException("IDENTITY_AUTHORITY_BINDINGS_REQUIRED");
         }
         Map<AuthorityBinding, IdentityAuthorityClient> values = new LinkedHashMap<>();
+        final IdentityAuthorityClient[] platformFallback = new IdentityAuthorityClient[1];
+        final IdentityAuthorityClient[] tenantFallback = new IdentityAuthorityClient[1];
         configured.forEach((name, binding) -> {
             if (name == null || !name.matches("[A-Za-z0-9._-]{1,128}") || binding == null || binding.getIssuer() == null) {
                 throw new IllegalStateException("IDENTITY_AUTHORITY_BINDING_INVALID");
@@ -61,10 +64,18 @@ public final class ConfiguredIdentityAuthorityClients implements IdentityAuthori
             var request = new IdpServiceTokenRequest(binding.getRegistrationId(), starter.getServiceClient().getAppId(),
                     binding.getAudience(), binding.getContext(), binding.getTenantId(), Set.copyOf(binding.getScopes()));
             var key = serviceOAuth.authorizationKey(request);
+            var httpClient = new HttpIdentityAuthorityClient(properties.getBaseUri(), transport, mapper, serviceOAuth, request,
+                    bindings, binding.getTransportBindings(), properties.getTimeout(), delegation);
             if (!binding.getIssuer().toASCIIString().equals(key.issuer()) || values.putIfAbsent(new AuthorityBinding(targetIssuer, targetResource),
-                    new HttpIdentityAuthorityClient(properties.getBaseUri(), transport, mapper, serviceOAuth, request,
-                            bindings, binding.getTransportBindings(), properties.getTimeout(), delegation)) != null) {
+                    httpClient) != null) {
                 throw new IllegalStateException("IDENTITY_AUTHORITY_REGISTRATION_INVALID");
+            }
+            if (delegation == null && defaultResource.equals(sourceResource)) {
+                if (binding.getContext() == ServiceTokenContext.PLATFORM && platformFallback[0] == null) {
+                    platformFallback[0] = httpClient;
+                } else if (binding.getContext() == ServiceTokenContext.TENANT && tenantFallback[0] == null) {
+                    tenantFallback[0] = httpClient;
+                }
             }
         });
         if (issuers.activeIssuers().stream().anyMatch(issuer -> TenantIngressFormats.humanIssuer(issuer.issuer())
@@ -73,6 +84,7 @@ public final class ConfiguredIdentityAuthorityClients implements IdentityAuthori
             throw new IllegalStateException("IDENTITY_AUTHORITY_BINDING_INCOMPLETE");
         }
         this.clients = Map.copyOf(values);
+        this.multiTenantHumanFallback = platformFallback[0] != null ? platformFallback[0] : tenantFallback[0];
     }
 
     private static HttpIdentityAuthorityClient.DelegationVO delegation(IdentityAuthorityProperties.Binding binding,
@@ -118,6 +130,9 @@ public final class ConfiguredIdentityAuthorityClients implements IdentityAuthori
     public IdentityAuthorityClient forResource(URI verifiedIssuer, URI expectedResource) {
         var client = clients.get(new AuthorityBinding(Objects.requireNonNull(verifiedIssuer, "verifiedIssuer"),
                 Objects.requireNonNull(expectedResource, "expectedResource")));
+        if (client == null && TenantIngressFormats.humanIssuer(verifiedIssuer) && multiTenantHumanFallback != null) {
+            return multiTenantHumanFallback;
+        }
         if (client == null) { throw new IllegalStateException("IDENTITY_AUTHORITY_RESOURCE_UNBOUND"); }
         return client;
     }

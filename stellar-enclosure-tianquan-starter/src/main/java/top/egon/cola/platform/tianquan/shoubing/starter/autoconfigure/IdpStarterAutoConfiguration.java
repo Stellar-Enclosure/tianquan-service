@@ -284,12 +284,14 @@ public class IdpStarterAutoConfiguration {
             @Qualifier("idpProjectedIdentityProperties") IdpStarterProperties.ProjectedIdentityProperties projection,
             @Qualifier("idpProjectedJwksTrustStore") ObjectProvider<ProjectedJwksTrustStore> projectedTrust,
             @Qualifier("idpClock") Clock idpClock,
-            @Qualifier("idpSecurityMetricsRecorder") ObjectProvider<IdpSecurityMetricsRecorder> metrics) {
+            @Qualifier("idpSecurityMetricsRecorder") ObjectProvider<IdpSecurityMetricsRecorder> metrics,
+            ObjectProvider<top.egon.cola.platform.tianquan.shoubing.starter.security.DynamicHumanIssuerTrustProvider> dynamicTrust) {
         projection.validateFor(properties.getServiceClient());
         TenantIssuerAuthenticationManagerComponent component =
                 new TenantIssuerAuthenticationManagerComponent(
                         trustedIssuerRegistry, properties, idpClock,
                         metrics.getIfAvailable(() -> IdpSecurityMetricsRecorder.NOOP), projectedTrust.getIfAvailable());
+        component.setDynamicHumanIssuerTrustProvider(dynamicTrust.getIfAvailable());
         component.initialize();
         return component;
     }

@@ -29,9 +29,41 @@ public class PermissionRuntimeConfiguration {
             @Qualifier("trustedIssuerRegistry") TrustedIssuerRegistry registry,
             @Qualifier("identityAuthorityClientResolver") IdentityAuthorityClientResolver authority,
             @Qualifier("verifiedPrincipalConverter") VerifiedPrincipalConverter converter,
-            @Qualifier("idpObservedVerificationComponent") IdpObservedVerificationComponent observations) {
-        return PermissionRuntimeProofService.createConfigured(properties, clock, issuers, registry, authority, converter,
+            @Qualifier("idpObservedVerificationComponent") IdpObservedVerificationComponent observations,
+            @Qualifier("jianshenEntityManagerFactory") org.springframework.beans.factory.ObjectProvider<jakarta.persistence.EntityManagerFactory> emfProvider,
+            org.springframework.beans.factory.ObjectProvider<jakarta.persistence.EntityManagerFactory> defaultEmfProvider) {
+        var service = PermissionRuntimeProofService.createConfigured(properties, clock, issuers, registry, authority, converter,
                 observations, idpProperties.getRevocationCache());
+        var emf = emfProvider.getIfAvailable(defaultEmfProvider::getIfAvailable);
+        if (emf != null) {
+            service.setTenantScopeResolver((tenantId, template) -> {
+                try (var em = emf.createEntityManager()) {
+                    @SuppressWarnings("unchecked")
+                    java.util.List<Object[]> rows = em.createNativeQuery("""
+                            select id, tenant_id, business_code, application_code, namespace_code, environment
+                              from rbac3_catalog_scope
+                             where tenant_id = :tenant and business_code = :biz and application_code = :app
+                               and namespace_code = :ns and environment = :env
+                            """)
+                            .setParameter("tenant", Long.parseLong(tenantId))
+                            .setParameter("biz", template.businessCode())
+                            .setParameter("app", template.applicationCode())
+                            .setParameter("ns", template.namespaceCode())
+                            .setParameter("env", template.environment())
+                            .getResultList();
+                    if (rows.size() != 1) {
+                        return java.util.Optional.empty();
+                    }
+                    Object[] row = rows.getFirst();
+                    return java.util.Optional.of(new top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope(
+                            String.valueOf(row[0]), String.valueOf(row[1]), String.valueOf(row[2]),
+                            String.valueOf(row[3]), String.valueOf(row[4]), String.valueOf(row[5])));
+                } catch (RuntimeException failure) {
+                    return java.util.Optional.empty();
+                }
+            });
+        }
+        return service;
     }
 
     /** The authority reads its own SQL state; it never recursively calls its authenticated HTTP endpoint. */

@@ -28,6 +28,17 @@ public class PermissionRuntimeProofService {
     private final PermissionRuntimeProperties properties;
     private final Map<URI, IdpJwtVerifier> verifiers;
     private final Clock clock;
+    private volatile TenantScopeResolver tenantScopeResolver;
+
+    @FunctionalInterface
+    public interface TenantScopeResolver {
+        java.util.Optional<top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope> resolve(
+                String tenantId, top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope template);
+    }
+
+    public void setTenantScopeResolver(TenantScopeResolver tenantScopeResolver) {
+        this.tenantScopeResolver = tenantScopeResolver;
+    }
 
     static PermissionRuntimeProofService createConfigured(PermissionRuntimeProperties properties, Clock clock,
             TenantIssuerAuthenticationManagerComponent issuers, TrustedIssuerRegistry registry,
@@ -95,8 +106,17 @@ public class PermissionRuntimeProofService {
         var matches = properties.bindings().stream().filter(binding -> binding.local()
                 && binding.scope().tenantId().equals(identity.tenantId())
                 && binding.permitsUserAudience(identity.audience())).toList();
-        if (matches.size() != 1) throw new Rbac3RuleViolation("APPLICATION_BINDING_DENIED");
-        VerifiedRequest result = verify(matches.getFirst(), originalToken);
+        PermissionRuntimeProperties.Binding selected;
+        if (matches.size() == 1) {
+            selected = matches.getFirst();
+        } else if (matches.isEmpty()) {
+            var localTemplates = properties.bindings().stream().filter(PermissionRuntimeProperties.Binding::local).toList();
+            if (localTemplates.size() != 1) throw new Rbac3RuleViolation("APPLICATION_BINDING_DENIED");
+            selected = localTemplates.getFirst();
+        } else {
+            throw new Rbac3RuleViolation("APPLICATION_BINDING_DENIED");
+        }
+        VerifiedRequest result = verify(selected, originalToken);
         if (!identity.subject().equals(result.user().subject()) || !identity.tokenId().equals(result.user().tokenId())) {
             throw new Rbac3RuleViolation("IDENTITY_SUBJECT_MISMATCH");
         }
@@ -120,13 +140,32 @@ public class PermissionRuntimeProofService {
         boolean legacyOnly = binding.delegatedUsers().isEmpty();
         var result = legacyOnly ? verifier.verifyUser(token)
                 : verifier.verifyBoundUser(token, binding.scope().tenantId(), binding.serviceIssuer(), binding.delegatedUsers());
+        boolean multiTenantDynamic = false;
+        if (result instanceof AccessTokenVerification.Invalid<?> invalid
+                && IdpJwtVerifier.USER_BINDING_MISMATCH.equals(invalid.reasonCode())) {
+            result = verifier.verifyMultiTenantHumanUser(token, binding.scope().applicationCode());
+            multiTenantDynamic = true;
+        }
         if (result instanceof AccessTokenVerification.Valid<IdentityPrincipal> valid) {
-            if (legacyOnly && (!binding.serviceIssuer().equals(valid.verifiedIssuer())
+            if (!multiTenantDynamic && legacyOnly && (!binding.serviceIssuer().equals(valid.verifiedIssuer())
                     || !binding.scope().tenantId().equals(valid.principal().tenantId())
                     || !valid.principal().audience().contains(binding.expectedResource().toASCIIString()))) {
                 throw new Rbac3RuleViolation("IDENTITY_SUBJECT_MISMATCH");
             }
-            return new VerifiedRequest(binding, valid.verifiedIssuer(), valid.principal());
+            PermissionRuntimeProperties.Binding effectiveBinding = binding;
+            if (multiTenantDynamic && !binding.scope().tenantId().equals(valid.principal().tenantId())) {
+                var resolver = this.tenantScopeResolver;
+                var dynamicScope = resolver == null ? java.util.Optional.<top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope>empty()
+                        : resolver.resolve(valid.principal().tenantId(), binding.scope());
+                var targetScope = dynamicScope.orElseThrow(() -> new Rbac3RuleViolation("APPLICATION_BINDING_DENIED"));
+                effectiveBinding = new PermissionRuntimeProperties.Binding(
+                        targetScope, binding.expectedResource(), binding.serviceIssuer(), binding.serviceClientId(),
+                        binding.serviceAppId(), binding.sourceBusinessCode(), binding.sourceApplicationCode(),
+                        binding.sourceEnvironment(), binding.receiverResource(), binding.producerId(),
+                        binding.producerVersion(), binding.artifactDigest(), binding.policyDigest(),
+                        binding.manifestDigest(), binding.local(), binding.delegatedUsers());
+            }
+            return new VerifiedRequest(effectiveBinding, valid.verifiedIssuer(), valid.principal());
         }
         if (result instanceof AccessTokenVerification.Unavailable<?>) throw new Rbac3RuleViolation("AUTH_RUNTIME_UNAVAILABLE");
         if (result instanceof AccessTokenVerification.Expired<?>) throw new Rbac3RuleViolation("JWT_EXPIRED");

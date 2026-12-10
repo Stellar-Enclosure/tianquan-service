@@ -94,6 +94,16 @@ public class TenantIngressAutoConfiguration {
                 TenantIngressSnapshotLeaseStore store, TenantIngressProperties properties) {
             return new TenantIngressSnapshotPoller(source.getIfAvailable(), store, properties.getInstanceId());
         }
+
+        @Bean("tenantIngressDynamicHumanIssuerTrustProvider")
+        @ConditionalOnMissingBean(top.egon.cola.platform.tianquan.shoubing.starter.security.DynamicHumanIssuerTrustProvider.class)
+        top.egon.cola.platform.tianquan.shoubing.starter.security.DynamicHumanIssuerTrustProvider tenantIngressDynamicHumanIssuerTrustProvider(
+                TenantIngressSnapshotLeaseStore store,
+                @Qualifier("identityAuthorityProperties") ObjectProvider<top.egon.cola.platform.tianquan.shoubing.starter.state.IdentityAuthorityProperties> authorityProperties,
+                @Qualifier("idpClock") Clock clock) {
+            var baseUri = authorityProperties.getIfAvailable() == null ? null : authorityProperties.getIfAvailable().getBaseUri();
+            return new TenantIngressDynamicHumanIssuerTrustProvider(store, baseUri, clock);
+        }
     }
 
     @Configuration(value = "tenantIngressControlConfiguration", proxyBeanMethods = false)

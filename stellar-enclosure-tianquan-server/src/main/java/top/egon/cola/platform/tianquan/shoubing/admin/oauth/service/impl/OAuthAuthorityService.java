@@ -230,11 +230,13 @@ public class OAuthAuthorityService {
         boolean owner = caller.sourceResource().equals(request.getExpectedResource());
         var delegation = purpose == IdentityStatePurpose.ACCESS_VALIDATION
                 ? foreignBinding(caller, request.getExpectedResource()) : null;
-        if (!owner && delegation == null) { throw denied("AUTHORITY_TARGET_NOT_BOUND"); }
-        if (!owner && request.getExpectedClientId() != null && !delegation.publicClientId().equals(request.getExpectedClientId())) {
+        boolean multiTenantIngress = !owner && delegation == null && purpose == IdentityStatePurpose.ACCESS_VALIDATION
+                && isMultiTenantIngressTarget(caller, request.getExpectedResource());
+        if (!owner && delegation == null && !multiTenantIngress) { throw denied("AUTHORITY_TARGET_NOT_BOUND"); }
+        if (!owner && delegation != null && request.getExpectedClientId() != null && !delegation.publicClientId().equals(request.getExpectedClientId())) {
             throw denied("AUTHORITY_FOREIGN_USER_CLIENT_NOT_BOUND");
         }
-        return resolveTarget(caller.realm(), request, delegation, owner);
+        return resolveTarget(caller.realm(), request, delegation, owner, multiTenantIngress);
     }
 
     /** Owner adapter for in-process unified Tianquan resources; external callers still require the dedicated SERVICE chain. */
@@ -245,7 +247,8 @@ public class OAuthAuthorityService {
             throw denied("AUTHORITY_LOCAL_TARGET_NOT_BOUND");
         }
         URI expectedResource = request.getExpectedResource();
-        if (!properties.isAcceptedResourceUri(expectedResource)) {
+        boolean humanRealm = realm != null && OAuthHumanIssuerBindingBO.isHumanOrigin(realm.getIssuer());
+        if (!humanRealm && !properties.isAcceptedResourceUri(expectedResource)) {
             var platformRealm = managementRealms.platformRealm();
             boolean registered = resources.findByResourceUri(platformRealm, expectedResource)
                     .filter(value -> value.getStatus() == ResourceServerStatus.ACTIVE)
@@ -258,18 +261,23 @@ public class OAuthAuthorityService {
     }
 
     private IdentitySecurityStateResponse resolveTarget(TrustedRealmBO expectedRealm, IdentitySecurityStateRequest request) {
-        return resolveTarget(expectedRealm, request, null, true);
+        return resolveTarget(expectedRealm, request, null, true, false);
     }
 
     private IdentitySecurityStateResponse resolveTarget(TrustedRealmBO expectedRealm, IdentitySecurityStateRequest request,
-            OAuthForeignUserAuthorityProperties.Binding delegation, boolean owner) {
+            OAuthForeignUserAuthorityProperties.Binding delegation, boolean owner, boolean multiTenantIngress) {
         var purpose = request.getPurpose();
         boolean refresh = purpose == IdentityStatePurpose.REFRESH_CONTEXT;
         try {
             VerifiedAccess proof = verifier.verify(request.getAccessToken(), request.getExpectedResource(),
-                    owner ? request.getExpectedClientId() : delegation.publicClientId(), refresh);
+                    (owner || multiTenantIngress) ? request.getExpectedClientId() : delegation.publicClientId(), refresh);
             boolean direct = owner && expectedRealm.getIssuer().equals(proof.realm().getIssuer());
-            if (!direct && (delegation == null || !"USER".equals(proof.text("principal_type"))
+            boolean allowedMultiTenant = multiTenantIngress
+                    && "USER".equals(proof.text("principal_type"))
+                    && OAuthHumanIssuerBindingBO.isHumanOrigin(proof.realm().getIssuer())
+                    && proof.realm().getHumanIssuerBinding() != null
+                    && proof.realm().getHumanIssuerBinding().matchesClient(proof.text("client_id"), request.getExpectedResource());
+            if (!direct && !allowedMultiTenant && (delegation == null || !"USER".equals(proof.text("principal_type"))
                     || !delegation.proofIssuer().equals(proof.realm().getIssuer())
                     || !delegation.publicClientId().equals(proof.text("client_id"))
                     || !sameTenantRealm(expectedRealm, proof.realm()))) {
@@ -277,7 +285,7 @@ public class OAuthAuthorityService {
                 throw denied("AUTHORITY_FOREIGN_USER_PROOF_NOT_BOUND");
             }
             CurrentFacts facts = current(proof, request.getAccessToken());
-            if (!direct && (!delegation.publicClientId().equals(facts.client().getClientId())
+            if (!direct && ((!allowedMultiTenant && !delegation.publicClientId().equals(facts.client().getClientId()))
                     || facts.client().getPurpose() != OAuthClientPurposeEnum.USER
                     || facts.client().getClientType() != OAuthClient.ClientType.PUBLIC)) {
                 throw denied("AUTHORITY_FOREIGN_USER_CLIENT_NOT_BOUND");
@@ -311,12 +319,22 @@ public class OAuthAuthorityService {
             try { resource = URI.create(event.resource()); }
             catch (IllegalArgumentException invalid) { throw denied("AUTHORITY_AUDIT_TARGET_NOT_BOUND"); }
             var delegation = foreignBinding(caller, resource);
-            if (delegation == null || delegation.targetIssuer() == null
-                    || !delegation.targetIssuer().toASCIIString().equals(event.issuer().toASCIIString())
-                    || !auditClientMatches(delegation, event)) { throw denied("AUTHORITY_AUDIT_TARGET_NOT_BOUND"); }
-            target = verifier.resolveHumanIssuer(delegation.targetIssuer());
-            if (!sameTenantRealm(caller.realm(), target)
-                    || !target.getHumanIssuerBinding().matchesClient(delegation.publicClientId(), delegation.targetResource())) {
+            if (delegation != null) {
+                if (delegation.targetIssuer() == null
+                        || !delegation.targetIssuer().toASCIIString().equals(event.issuer().toASCIIString())
+                        || !auditClientMatches(delegation, event)) { throw denied("AUTHORITY_AUDIT_TARGET_NOT_BOUND"); }
+                target = verifier.resolveHumanIssuer(delegation.targetIssuer());
+                if (!sameTenantRealm(caller.realm(), target)
+                        || !target.getHumanIssuerBinding().matchesClient(delegation.publicClientId(), delegation.targetResource())) {
+                    throw denied("AUTHORITY_AUDIT_TARGET_NOT_BOUND");
+                }
+            } else if (isMultiTenantIngressTarget(caller, resource)
+                    && event.issuer() != null && OAuthHumanIssuerBindingBO.isHumanOrigin(event.issuer())) {
+                target = verifier.resolveHumanIssuer(event.issuer());
+                if (target.getHumanIssuerBinding() == null) {
+                    throw denied("AUTHORITY_AUDIT_TARGET_NOT_BOUND");
+                }
+            } else {
                 throw denied("AUTHORITY_AUDIT_TARGET_NOT_BOUND");
             }
         }
@@ -329,6 +347,26 @@ public class OAuthAuthorityService {
     private static boolean auditClientMatches(OAuthForeignUserAuthorityProperties.Binding delegation, TokenUsageAuditEvent event) {
         if (event.clientRef() != null) { return Digests.sha256Hex(delegation.publicClientId()).equals(event.clientRef()); }
         return "FAILED".equals(event.result()) && event.subjectRef() == null && event.tokenRef() == null;
+    }
+
+    private static boolean isMultiTenantIngressTarget(Caller caller, URI targetResource) {
+        if (caller == null || targetResource == null || !"https".equals(targetResource.getScheme())
+                || targetResource.getHost() == null || targetResource.getRawQuery() != null || targetResource.getFragment() != null) {
+            return false;
+        }
+        String appCode = caller.principal().sourceAppCode();
+        String path = targetResource.getRawPath();
+        if (appCode == null || appCode.isBlank() || path == null) {
+            return false;
+        }
+        return switch (appCode) {
+            case "tianshu" -> "/tianshu/api".equals(path);
+            case "yuheng" -> "/yuheng/api".equals(path);
+            case "tianquan-jianshen" -> "/jianshen/api".equals(path) || "/portal/api".equals(path);
+            case "yaoguang" -> "/yaoguang/api".equals(path) || "/portal/api".equals(path);
+            case "tianji" -> "/tianji/api".equals(path);
+            default -> ("/" + appCode + "/api").equals(path);
+        };
     }
 
     private static boolean sameTenantRealm(TrustedRealmBO source, TrustedRealmBO target) {
@@ -371,7 +409,7 @@ public class OAuthAuthorityService {
         var platformRealm = managementRealms.platformRealm();
         var resource = resources.findByResourceUri(platformRealm, eventResource)
                 .filter(value -> value.getStatus() == ResourceServerStatus.ACTIVE)
-                .or(() -> properties.isAcceptedResourceUri(eventResource)
+                .or(() -> (properties.isAcceptedResourceUri(eventResource) || OAuthHumanIssuerBindingBO.isHumanOrigin(realm.getIssuer()))
                         ? resources.findByResourceUri(platformRealm, properties.getResourceUri())
                                 .filter(value -> value.getStatus() == ResourceServerStatus.ACTIVE)
                         : Optional.empty())

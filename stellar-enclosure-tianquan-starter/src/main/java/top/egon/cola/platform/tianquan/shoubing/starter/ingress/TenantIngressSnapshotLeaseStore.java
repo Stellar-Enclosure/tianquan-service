@@ -49,6 +49,22 @@ public final class TenantIngressSnapshotLeaseStore {
         return withinLease(view.requestStarted(), view.lifetime(), nanoTime.getAsLong());
     }
 
+    /** Finds an active snapshot whose human-origin auth issuer matches the exact issuer string. */
+    public Optional<TenantIngressSnapshotVO> findActiveByHumanIssuer(String issuer) {
+        if (issuer == null || issuer.isBlank()) {
+            return Optional.empty();
+        }
+        ViewVO view = current;
+        if (!withinLease(view.requestStarted(), view.lifetime(), nanoTime.getAsLong())) {
+            return Optional.empty();
+        }
+        return view.entries().values().stream()
+                .filter(lease -> lease.state() != REVOKED && lease.material() != null)
+                .map(LeaseVO::material)
+                .filter(snapshot -> issuer.equals(snapshot.humanIssuer().toASCIIString()))
+                .findFirst();
+    }
+
     Optional<PreloadViewVO> preloadView(List<TenantIngressSnapshotKnownDTO> known) {
         ViewVO view = current;
         if (!withinLease(view.requestStarted(), view.lifetime(), nanoTime.getAsLong())) {

@@ -235,6 +235,62 @@ public final class IdpJwtVerifier {
         return observed;
     }
 
+    /** Verifies a human-origin multi-tenant ingress USER token scoped to a specific applicationCode. */
+    public AccessTokenVerification<IdentityPrincipal> verifyMultiTenantHumanUser(String token, String applicationCode) {
+        Objects.requireNonNull(applicationCode, "applicationCode");
+        var captured = new AtomicReference<VerifiedJwtBO>();
+        var target = new AtomicReference<UserObservationTargetVO>();
+        var verified = castVerification(verifyMultiIssuer(token, PrincipalType.USER, captured::set,
+                (proof, audiences, clientId) -> {
+                    URI issuer = proof.getTrustedIssuer().issuer();
+                    if (!top.egon.cola.platform.tianquan.shoubing.starter.ingress.TenantIngressFormats.humanIssuer(issuer)
+                            || audiences == null || audiences.size() != 1) {
+                        return null;
+                    }
+                    URI aud;
+                    try {
+                        aud = URI.create(audiences.iterator().next());
+                    } catch (IllegalArgumentException invalid) {
+                        return null;
+                    }
+                    if (!"https".equals(aud.getScheme()) || aud.getHost() == null || aud.getRawQuery() != null || aud.getFragment() != null) {
+                        return null;
+                    }
+                    if (!matchesHumanAppPath(applicationCode, aud.getRawPath())) {
+                        return null;
+                    }
+                    target.set(new UserObservationTargetVO(issuer, aud));
+                    return aud;
+                }, USER_BINDING_MISMATCH),
+                IdentityPrincipal.class);
+        if (observations == null) {
+            return verified;
+        }
+        var selected = target.get();
+        var observed = observations.observeCompleted(verified, captured.get(),
+                selected == null ? resourceUri : selected.resource(),
+                MDC.get("traceId"),
+                selected == null ? null : selected.issuer());
+        if (verified instanceof AccessTokenVerification.Invalid<?> || verified instanceof AccessTokenVerification.Expired<?>) {
+            return verified;
+        }
+        return observed;
+    }
+
+    private static boolean matchesHumanAppPath(String applicationCode, String path) {
+        if (path == null) {
+            return false;
+        }
+        return switch (applicationCode) {
+            case "tianshu" -> "/tianshu/api".equals(path);
+            case "yuheng" -> "/yuheng/api".equals(path);
+            case "tianquan-jianshen" -> "/jianshen/api".equals(path);
+            case "yaoguang" -> "/yaoguang/api".equals(path) || "/portal/api".equals(path);
+            case "tianji" -> "/tianji/api".equals(path);
+            default -> ("/" + applicationCode + "/api").equals(path);
+        };
+    }
+
     /** Uses only the caller's configured legacy and delegated targets after locally verifying one USER proof. */
     public AccessTokenVerification<IdentityPrincipal> verifyBoundUser(String token, String tenantId, URI legacyIssuer,
             List<DelegatedUserBindingVO> delegatedUsers) {
