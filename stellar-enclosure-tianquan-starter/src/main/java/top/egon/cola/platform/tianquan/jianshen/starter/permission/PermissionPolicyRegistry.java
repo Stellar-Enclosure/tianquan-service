@@ -230,7 +230,7 @@ public final class PermissionPolicyRegistry {
     /** Diagnostic use only: never treat an unconfigured scope as trusted evidence. */
     public boolean trustedScope(SystemAuthorizationSnapshot snapshot) {
         return snapshot != null && snapshot.permissionSnapshot() != null && snapshot.policyBinding() != null
-                && expectedScopes.contains(snapshot.permissionSnapshot().catalogScope());
+                && matchesExpectedScope(snapshot.permissionSnapshot().catalogScope());
     }
 
     /** Compares the running producer to the Runtime-selected binding without changing the binding check. */
@@ -255,18 +255,30 @@ public final class PermissionPolicyRegistry {
                 "policyDigest", digests.policyDigest(), "manifestDigest", digests.manifestDigest()));
     }
 
+    private boolean matchesExpectedScope(CatalogScope scope) {
+        if (scope == null) return false;
+        if (expectedScopes.contains(scope)) return true;
+        return expectedScopes.stream().anyMatch(expected ->
+                Objects.equals(expected.businessCode(), scope.businessCode())
+                        && Objects.equals(expected.applicationCode(), scope.applicationCode())
+                        && Objects.equals(expected.namespaceCode(), scope.namespaceCode())
+                        && Objects.equals(expected.environment(), scope.environment())
+                        && scope.tenantId() != null && !scope.tenantId().isBlank()
+                        && scope.catalogScopeId() != null && !scope.catalogScopeId().isBlank());
+    }
+
     private void requireBinding(CatalogScope scope,
             top.egon.cola.platform.tianquan.jianshen.contract.authorization.RuntimePolicyBinding binding,
             java.time.Instant expiry, java.util.Set<String> keys, String resourceKey) {
         if (!manifestLoaded) {
             if (scope == null || expiry == null || !expiry.isAfter(clock.instant())
-                    || (!expectedScopes.isEmpty() && !expectedScopes.contains(scope))) {
+                    || (!expectedScopes.isEmpty() && !matchesExpectedScope(scope))) {
                 throw new Rbac3AuthorizationClient.AuthorizationDeniedException("AUTH_DEPLOYMENT_BINDING_MISMATCH");
             }
             return;
         }
         if (binding == null || scope == null || expiry == null || !expiry.isAfter(clock.instant())
-                || !expectedScopes.contains(scope) || !manifest.producer().id().equals(binding.producerId())
+                || !matchesExpectedScope(scope) || !manifest.producer().id().equals(binding.producerId())
                 || (verifyDeploymentBinding && (!artifactDigest.equals(binding.artifactDigest())
                         || !digests.policyDigest().equals(binding.policyDigest())
                         || !digests.manifestDigest().equals(binding.manifestDigest())))
