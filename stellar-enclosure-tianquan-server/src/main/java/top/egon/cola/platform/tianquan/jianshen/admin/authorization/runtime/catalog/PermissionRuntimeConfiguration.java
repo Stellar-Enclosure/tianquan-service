@@ -42,24 +42,34 @@ public class PermissionRuntimeConfiguration {
                     em = emf.createEntityManager();
                     @SuppressWarnings("unchecked")
                     java.util.List<Object[]> rows = em.createNativeQuery("""
-                            select id, tenant_id, business_code, application_code, namespace_code, environment
-                              from rbac3_catalog_scope
-                             where tenant_id = :tenant and business_code = :biz and application_code = :app
-                               and namespace_code = :ns and environment = :env
+                            select s.id, s.tenant_id, s.business_code, s.application_code, s.namespace_code, s.environment,
+                                   ap.producer_version, q.artifact_digest, ap.policy_digest, ap.manifest_digest
+                              from rbac3_catalog_scope s
+                              join rbac3_catalog_active_pointer p on p.catalog_scope_id = s.id
+                              join rbac3_catalog_activation_producer ap on ap.catalog_scope_id = p.catalog_scope_id
+                                   and ap.activation_version = p.activation_version
+                              join rbac3_catalog_deployment_qualification q on q.catalog_scope_id = ap.catalog_scope_id
+                                   and q.id = ap.qualification_id
+                             where s.tenant_id = :tenant and s.business_code = :biz and s.application_code = :app
+                               and s.namespace_code = :ns and s.environment = :env and ap.producer_id = :producer
                             """)
                             .setParameter("tenant", Long.parseLong(tenantId))
-                            .setParameter("biz", template.businessCode())
-                            .setParameter("app", template.applicationCode())
-                            .setParameter("ns", template.namespaceCode())
-                            .setParameter("env", template.environment())
+                            .setParameter("biz", template.scope().businessCode())
+                            .setParameter("app", template.scope().applicationCode())
+                            .setParameter("ns", template.scope().namespaceCode())
+                            .setParameter("env", template.scope().environment())
+                            .setParameter("producer", template.producerId())
                             .getResultList();
                     if (rows.size() != 1) {
                         return java.util.Optional.empty();
                     }
                     Object[] row = rows.getFirst();
-                    return java.util.Optional.of(new top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope(
+                    var scope = new top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope(
                             String.valueOf(row[0]), String.valueOf(row[1]), String.valueOf(row[2]),
-                            String.valueOf(row[3]), String.valueOf(row[4]), String.valueOf(row[5])));
+                            String.valueOf(row[3]), String.valueOf(row[4]), String.valueOf(row[5]));
+                    return java.util.Optional.of(new PermissionRuntimeProofService.ResolvedTenantBinding(
+                            scope, String.valueOf(row[6]), String.valueOf(row[7]).trim(),
+                            String.valueOf(row[8]).trim(), String.valueOf(row[9]).trim()));
                 } catch (RuntimeException failure) {
                     return java.util.Optional.empty();
                 } finally {

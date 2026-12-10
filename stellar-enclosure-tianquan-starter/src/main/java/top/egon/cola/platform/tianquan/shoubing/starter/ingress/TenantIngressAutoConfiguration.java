@@ -99,9 +99,10 @@ public class TenantIngressAutoConfiguration {
         @ConditionalOnMissingBean(top.egon.cola.platform.tianquan.shoubing.starter.security.DynamicHumanIssuerTrustProvider.class)
         top.egon.cola.platform.tianquan.shoubing.starter.security.DynamicHumanIssuerTrustProvider tenantIngressDynamicHumanIssuerTrustProvider(
                 TenantIngressSnapshotLeaseStore store,
-                @Qualifier("identityAuthorityProperties") ObjectProvider<top.egon.cola.platform.tianquan.shoubing.starter.state.IdentityAuthorityProperties> authorityProperties,
+                @Qualifier("idpTransportBindingRegistry") ObjectProvider<top.egon.cola.platform.tianquan.shoubing.starter.client.IdpTransportBindingRegistry> transportBindings,
                 @Qualifier("idpClock") Clock clock) {
-            var baseUri = authorityProperties.getIfAvailable() == null ? null : authorityProperties.getIfAvailable().getBaseUri();
+            var registry = transportBindings.getIfAvailable();
+            var baseUri = registry == null ? null : registry.firstHttpAuthorityOrigin().orElse(null);
             return new TenantIngressDynamicHumanIssuerTrustProvider(store, baseUri, clock);
         }
     }

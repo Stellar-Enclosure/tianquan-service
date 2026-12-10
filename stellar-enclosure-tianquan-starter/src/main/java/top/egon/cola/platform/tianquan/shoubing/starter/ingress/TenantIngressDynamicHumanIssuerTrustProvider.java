@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import top.egon.cola.platform.tianquan.shoubing.starter.security.DynamicHumanIssuerTrustProvider;
 import top.egon.cola.platform.tianquan.shoubing.starter.security.TrustedIssuerRegistry;
 
@@ -25,6 +27,7 @@ import top.egon.cola.platform.tianquan.shoubing.starter.security.TrustedIssuerRe
  * entries and a bounded in-memory JWKS cache fetched from Tianquan's internal authority base URI.
  */
 final class TenantIngressDynamicHumanIssuerTrustProvider implements DynamicHumanIssuerTrustProvider {
+    private static final Logger LOG = LoggerFactory.getLogger(TenantIngressDynamicHumanIssuerTrustProvider.class);
     private static final Duration CACHE_TTL = Duration.ofMinutes(5);
     private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(3);
     private static final int MAX_CACHE = 256;
@@ -87,14 +90,18 @@ final class TenantIngressDynamicHumanIssuerTrustProvider implements DynamicHuman
         if (existing != null && existing.expiresAt().isAfter(now)) {
             return existing.jwkSet();
         }
+        URI targetUri = authorityBaseUri != null
+                ? authorityBaseUri.resolve("/tenants/" + tenantId + "/.well-known/jwks.json")
+                : publicJwksUri;
         try {
-            var request = HttpRequest.newBuilder(publicJwksUri)
+            var request = HttpRequest.newBuilder(targetUri)
                     .GET()
                     .timeout(HTTP_TIMEOUT)
                     .header("Accept", "application/json")
                     .build();
             var response = http.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
+                LOG.warn("Dynamic tenant JWKS returned HTTP {} from {}", response.statusCode(), targetUri);
                 throw new KeySourceException("Dynamic tenant JWKS returned HTTP " + response.statusCode());
             }
             JWKSet parsed = JWKSet.parse(response.body());
@@ -106,6 +113,7 @@ final class TenantIngressDynamicHumanIssuerTrustProvider implements DynamicHuman
         } catch (KeySourceException failure) {
             throw failure;
         } catch (Exception failure) {
+            LOG.warn("Failed to fetch dynamic tenant JWKS from {}: {}", targetUri, failure.getMessage());
             throw new KeySourceException("Failed to fetch dynamic tenant JWKS", failure);
         }
     }

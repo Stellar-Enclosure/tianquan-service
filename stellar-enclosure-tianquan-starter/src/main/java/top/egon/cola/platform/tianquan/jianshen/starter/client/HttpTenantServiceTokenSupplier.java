@@ -199,12 +199,22 @@ public final class HttpTenantServiceTokenSupplier
             Long.parseLong(tenantId);
             var client = idpProperties.getServiceClient();
             client.validate();
-            var request = new IdpServiceTokenRequest(client.registrationIdForTenant(tenantId), client.getAppId(),
-                    resourceUri, ServiceTokenContext.TENANT, tenantId, scopes);
+            String effectiveTenant = tenantId;
+            String registrationId = client.getTenantRegistrationIds().get(effectiveTenant);
+            if ((registrationId == null || registrationId.isBlank()) && !client.getTenantRegistrationIds().isEmpty()) {
+                var fallback = client.getTenantRegistrationIds().entrySet().iterator().next();
+                effectiveTenant = fallback.getKey();
+                registrationId = fallback.getValue();
+            }
+            if (registrationId == null || registrationId.isBlank()) {
+                registrationId = client.registrationIdForTenant(tenantId);
+            }
+            var request = new IdpServiceTokenRequest(registrationId, client.getAppId(),
+                    resourceUri, ServiceTokenContext.TENANT, effectiveTenant, scopes);
             var key = serviceClient.authorizationKey(request);
             if (key == null || !request.registrationId().equals(key.registrationId())
                     || !request.appId().equals(key.appId()) || !request.audience().equals(key.audience())
-                    || request.context() != key.context() || !tenantId.equals(key.tenantId())
+                    || request.context() != key.context() || !effectiveTenant.equals(key.tenantId())
                     || !request.scopes().equals(key.scopes())) throw managedUnavailable();
             URI issuer = URI.create(key.issuer());
             var snapshotRoute = bindings.select(issuer, snapshots, resourceUri, request.registrationId(),
@@ -252,12 +262,22 @@ public final class HttpTenantServiceTokenSupplier
             IdpStarterProperties.ServiceClient client =
                     idpProperties.getServiceClient();
             client.validate();
+            String effectiveTenant = exactTenantId;
+            String registrationId = client.getTenantRegistrationIds().get(effectiveTenant);
+            if ((registrationId == null || registrationId.isBlank()) && !client.getTenantRegistrationIds().isEmpty()) {
+                var fallback = client.getTenantRegistrationIds().entrySet().iterator().next();
+                effectiveTenant = fallback.getKey();
+                registrationId = fallback.getValue();
+            }
+            if (registrationId == null || registrationId.isBlank()) {
+                registrationId = client.registrationIdForTenant(exactTenantId);
+            }
             return serviceClient.authorize(new IdpServiceTokenRequest(
-                    client.registrationIdForTenant(exactTenantId),
+                    registrationId,
                     client.getAppId(),
                     resourceUri,
                     ServiceTokenContext.TENANT,
-                    exactTenantId,
+                    effectiveTenant,
                     scopes
             )).getTokenValue();
         }

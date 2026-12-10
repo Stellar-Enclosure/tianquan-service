@@ -158,6 +158,14 @@ class Rbac3LogicalCatalogConfiguration {
             effectiveTenant = catalog.commandTenant();
             registration = client.getTenantRegistrationIds().get(effectiveTenant);
         }
+        if ((registration == null || registration.isBlank()) && !client.getTenantRegistrationIds().isEmpty()) {
+            var fallback = client.getTenantRegistrationIds().entrySet().iterator().next();
+            effectiveTenant = fallback.getKey();
+            registration = fallback.getValue();
+        }
+        if (catalog.registrationId() != null && !catalog.registrationId().isBlank()) {
+            registration = catalog.registrationId();
+        }
         String issuerTenant = effectiveTenant;
         var matchingIssuers = issuers.activeIssuers().stream()
                 .filter(issuer -> issuer.realmType() == TrustedIssuerRegistry.RealmType.TENANT)
@@ -165,7 +173,7 @@ class Rbac3LogicalCatalogConfiguration {
                 .filter(issuer -> !TenantIngressFormats.humanIssuer(issuer.issuer()))
                 .limit(2)
                 .toList();
-        String appId = client.getAppId();
+        String appId = (catalog.appId() != null && !catalog.appId().isBlank()) ? catalog.appId() : client.getAppId();
         if (registration == null || registration.isBlank() || appId == null || appId.isBlank()
                 || matchingIssuers.size() != 1) {
             throw new Rbac3RuleViolation("SERVICE_IDENTITY_DENIED");
@@ -178,7 +186,12 @@ class Rbac3LogicalCatalogConfiguration {
     @ConfigurationProperties(prefix = PREFIX, ignoreUnknownFields = false)
     record CatalogProperties(boolean enabled,
             @DefaultValue("http://tianshu-admin-http.platform-prod.svc.cluster.local:18080") URI origin,
-            URI audience, @DefaultValue("PT2S") Duration timeout, String commandTenant) {
+            URI audience, @DefaultValue("PT2S") Duration timeout, String commandTenant,
+            String registrationId, String appId) {
+
+        CatalogProperties(boolean enabled, URI origin, URI audience, Duration timeout, String commandTenant) {
+            this(enabled, origin, audience, timeout, commandTenant, null, null);
+        }
 
         CatalogProperties {
             if (enabled && (audience == null || !"https".equals(audience.getScheme()) || audience.getHost() == null

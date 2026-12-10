@@ -30,10 +30,14 @@ public class PermissionRuntimeProofService {
     private final Clock clock;
     private volatile TenantScopeResolver tenantScopeResolver;
 
+    public record ResolvedTenantBinding(
+            top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope scope,
+            String producerVersion, String artifactDigest, String policyDigest, String manifestDigest) { }
+
     @FunctionalInterface
     public interface TenantScopeResolver {
-        java.util.Optional<top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope> resolve(
-                String tenantId, top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope template);
+        java.util.Optional<ResolvedTenantBinding> resolve(
+                String tenantId, PermissionRuntimeProperties.Binding template);
     }
 
     public void setTenantScopeResolver(TenantScopeResolver tenantScopeResolver) {
@@ -155,15 +159,15 @@ public class PermissionRuntimeProofService {
             PermissionRuntimeProperties.Binding effectiveBinding = binding;
             if (multiTenantDynamic && !binding.scope().tenantId().equals(valid.principal().tenantId())) {
                 var resolver = this.tenantScopeResolver;
-                var dynamicScope = resolver == null ? java.util.Optional.<top.egon.cola.platform.tianquan.jianshen.contract.permission.CatalogScope>empty()
-                        : resolver.resolve(valid.principal().tenantId(), binding.scope());
-                var targetScope = dynamicScope.orElseThrow(() -> new Rbac3RuleViolation("APPLICATION_BINDING_DENIED"));
+                var dynamicBinding = resolver == null ? java.util.Optional.<ResolvedTenantBinding>empty()
+                        : resolver.resolve(valid.principal().tenantId(), binding);
+                var target = dynamicBinding.orElseThrow(() -> new Rbac3RuleViolation("APPLICATION_BINDING_DENIED"));
                 effectiveBinding = new PermissionRuntimeProperties.Binding(
-                        targetScope, binding.expectedResource(), binding.serviceIssuer(), binding.serviceClientId(),
+                        target.scope(), binding.expectedResource(), binding.serviceIssuer(), binding.serviceClientId(),
                         binding.serviceAppId(), binding.sourceBusinessCode(), binding.sourceApplicationCode(),
                         binding.sourceEnvironment(), binding.receiverResource(), binding.producerId(),
-                        binding.producerVersion(), binding.artifactDigest(), binding.policyDigest(),
-                        binding.manifestDigest(), binding.local(), binding.delegatedUsers());
+                        target.producerVersion(), target.artifactDigest(), target.policyDigest(),
+                        target.manifestDigest(), binding.local(), binding.delegatedUsers());
             }
             return new VerifiedRequest(effectiveBinding, valid.verifiedIssuer(), valid.principal());
         }

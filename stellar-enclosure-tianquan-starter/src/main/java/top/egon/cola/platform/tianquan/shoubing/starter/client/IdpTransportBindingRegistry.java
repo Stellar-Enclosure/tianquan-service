@@ -52,6 +52,16 @@ public final class IdpTransportBindingRegistry {
         return EMPTY;
     }
 
+    public Optional<URI> firstHttpAuthorityOrigin() {
+        return byId.values().stream()
+                .filter(b -> b.transport() == IdpTransportBindingVO.Transport.HTTP
+                        && (b.operation() == Operation.JWKS
+                                || b.operation() == Operation.AUTHORITY_RESOLVE
+                                || b.operation() == Operation.TOKEN))
+                .findFirst()
+                .map(b -> URI.create("http://" + b.service() + "." + b.namespace() + ".svc.cluster.local:" + b.port()));
+    }
+
     public boolean hasBindings(String registrationId, Operation operation) {
         return operation != null && configuredScopes.contains(new ScopeKey(registrationId, operation.family()));
     }
