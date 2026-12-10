@@ -189,10 +189,6 @@ class Rbac3LogicalCatalogConfiguration {
             URI audience, @DefaultValue("PT2S") Duration timeout, String commandTenant,
             String registrationId, String appId) {
 
-        CatalogProperties(boolean enabled, URI origin, URI audience, Duration timeout, String commandTenant) {
-            this(enabled, origin, audience, timeout, commandTenant, null, null);
-        }
-
         CatalogProperties {
             if (enabled && (audience == null || !"https".equals(audience.getScheme()) || audience.getHost() == null
                     || audience.getUserInfo() != null || audience.getQuery() != null || audience.getFragment() != null
