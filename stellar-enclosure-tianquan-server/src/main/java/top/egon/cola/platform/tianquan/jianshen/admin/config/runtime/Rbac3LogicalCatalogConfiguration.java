@@ -152,10 +152,16 @@ class Rbac3LogicalCatalogConfiguration {
     private static AuthorizationVO authorization(
             CatalogProperties catalog, IdpStarterProperties idp, TrustedIssuerRegistry issuers, String tenant) {
         var client = idp.getServiceClient();
-        String registration = client.getTenantRegistrationIds().get(tenant);
+        String effectiveTenant = tenant;
+        String registration = client.getTenantRegistrationIds().get(effectiveTenant);
+        if ((registration == null || registration.isBlank()) && catalog.commandTenant() != null && !catalog.commandTenant().isBlank()) {
+            effectiveTenant = catalog.commandTenant();
+            registration = client.getTenantRegistrationIds().get(effectiveTenant);
+        }
+        String issuerTenant = effectiveTenant;
         var matchingIssuers = issuers.activeIssuers().stream()
                 .filter(issuer -> issuer.realmType() == TrustedIssuerRegistry.RealmType.TENANT)
-                .filter(issuer -> tenant.equals(issuer.tenantId()))
+                .filter(issuer -> issuerTenant.equals(issuer.tenantId()))
                 .filter(issuer -> !TenantIngressFormats.humanIssuer(issuer.issuer()))
                 .limit(2)
                 .toList();
@@ -165,7 +171,7 @@ class Rbac3LogicalCatalogConfiguration {
             throw new Rbac3RuleViolation("SERVICE_IDENTITY_DENIED");
         }
         var request = new IdpServiceTokenRequest(registration, appId, catalog.audience(),
-                ServiceTokenContext.TENANT, tenant, Set.of(DdcLogicalCatalogContract.SCOPE));
+                ServiceTokenContext.TENANT, issuerTenant, Set.of(DdcLogicalCatalogContract.SCOPE));
         return new AuthorizationVO(request, matchingIssuers.getFirst().issuer().toASCIIString());
     }
 

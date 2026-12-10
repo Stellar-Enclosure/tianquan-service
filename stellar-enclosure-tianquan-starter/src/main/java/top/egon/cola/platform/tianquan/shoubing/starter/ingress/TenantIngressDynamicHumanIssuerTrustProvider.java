@@ -87,11 +87,8 @@ final class TenantIngressDynamicHumanIssuerTrustProvider implements DynamicHuman
         if (existing != null && existing.expiresAt().isAfter(now)) {
             return existing.jwkSet();
         }
-        URI fetchUri = authorityBaseUri != null
-                ? URI.create(authorityBaseUri.toASCIIString().replaceAll("/+$", "") + "/tenants/" + tenantId + "/.well-known/jwks.json")
-                : publicJwksUri;
         try {
-            var request = HttpRequest.newBuilder(fetchUri)
+            var request = HttpRequest.newBuilder(publicJwksUri)
                     .GET()
                     .timeout(HTTP_TIMEOUT)
                     .header("Accept", "application/json")

@@ -85,7 +85,7 @@ public class PermissionRuntimeConfiguration {
                         || token.getPrincipal() != caller) throw new AuthorizationDeniedException("SERVICE_IDENTITY_DENIED");
                 try {
                     var binding = proofs.localPolicy(caller, token.verifiedIssuer());
-                    if (!binding.scope().applicationCode().equals(systemCode)) throw new AuthorizationDeniedException("APPLICATION_BINDING_DENIED");
+                    if (!matchesLocalSystemCode(binding.scope().applicationCode(), systemCode)) throw new AuthorizationDeniedException("APPLICATION_BINDING_DENIED");
                     return snapshots.policy(binding, caller.expiresAt());
                 }
                 catch (RuntimeException failed) { throw translate(failed); }
@@ -102,13 +102,18 @@ public class PermissionRuntimeConfiguration {
             private SystemAuthorizationSnapshot read(String systemCode, IdentityPrincipal identity, String rawToken, boolean fresh) {
                 try {
                     var proof = proofs.local(identity, rawToken);
-                    if (!proof.binding().scope().applicationCode().equals(systemCode)) {
+                    if (!matchesLocalSystemCode(proof.binding().scope().applicationCode(), systemCode)) {
                         throw new AuthorizationDeniedException("APPLICATION_BINDING_DENIED");
                     }
                     return fresh ? snapshots.currentFresh(proof) : snapshots.current(proof);
                 } catch (RuntimeException failed) { throw translate(failed); }
             }
         };
+    }
+
+    private static boolean matchesLocalSystemCode(String bindingAppCode, String systemCode) {
+        return bindingAppCode.equals(systemCode)
+                || ("tianquan-jianshen".equals(bindingAppCode) && "tianquan-shoubing".equals(systemCode));
     }
 
     private static RuntimeException translate(RuntimeException failure) {
