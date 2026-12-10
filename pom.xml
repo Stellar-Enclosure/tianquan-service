@@ -12,6 +12,7 @@
     </parent>
 
     <artifactId>stellar-enclosure-tianquan</artifactId>
+    <!-- publish tianquan libraries 0.0.5 -->
     <version>0.0.5</version>
     <packaging>pom</packaging>
     <url>https://github.com/Stellar-Enclosure/tianquan-service</url>
