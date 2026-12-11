@@ -282,43 +282,18 @@ egon:
             max-concurrent: ${TIANQUAN_RPC_MAX_CONCURRENT:64}
             methods:
               "[egon.tianquan.shoubing.v1.IdentityDirectoryService/GetTenantMembership]":
-                quota: identity-directory:membership-read
-                quota-capacity: ${TIANQUAN_SHOUBING_MEMBERSHIP_QUOTA_CAPACITY:1000}
-                quota-cost: 1
-                max-attempts: 2
-                replay-window: 5s
                 physical-capacity: ${TIANQUAN_SHOUBING_MEMBERSHIP_PHYSICAL_CAPACITY:200}
                 physical-window: 1s
               "[egon.tianquan.shoubing.v1.IdentityDirectoryService/BatchGetIdentityProfiles]":
-                quota: identity-directory:profiles-read
-                quota-capacity: ${TIANQUAN_SHOUBING_PROFILES_QUOTA_CAPACITY:1000}
-                quota-cost: 1
-                max-attempts: 1
-                replay-window: 5s
                 physical-capacity: ${TIANQUAN_SHOUBING_PROFILES_PHYSICAL_CAPACITY:200}
                 physical-window: 1s
               "[egon.tianquan.shoubing.v1.IdentityDirectoryService/FindTenantIdentityByMobile]":
-                quota: identity-directory:profiles-read
-                quota-capacity: ${TIANQUAN_SHOUBING_PROFILES_QUOTA_CAPACITY:1000}
-                quota-cost: 1
-                max-attempts: 1
-                replay-window: 5s
                 physical-capacity: ${TIANQUAN_SHOUBING_PROFILES_PHYSICAL_CAPACITY:200}
                 physical-window: 1s
               "[egon.tianquan.shoubing.v1.IdentityDirectoryService/BatchGetTenantIdentityProfiles]":
-                quota: identity-directory:profiles-read
-                quota-capacity: ${TIANQUAN_SHOUBING_PROFILES_QUOTA_CAPACITY:1000}
-                quota-cost: 1
-                max-attempts: 1
-                replay-window: 5s
                 physical-capacity: ${TIANQUAN_SHOUBING_PROFILES_PHYSICAL_CAPACITY:200}
                 physical-window: 1s
               "[egon.tianquan.shoubing.v1.IdentityDirectoryService/SearchTenantIdentitySubjects]":
-                quota: identity-directory:profiles-read
-                quota-capacity: ${TIANQUAN_SHOUBING_PROFILES_QUOTA_CAPACITY:1000}
-                quota-cost: 1
-                max-attempts: 1
-                replay-window: 5s
                 physical-capacity: ${TIANQUAN_SHOUBING_PROFILES_PHYSICAL_CAPACITY:200}
                 physical-window: 1s
         consumer:
