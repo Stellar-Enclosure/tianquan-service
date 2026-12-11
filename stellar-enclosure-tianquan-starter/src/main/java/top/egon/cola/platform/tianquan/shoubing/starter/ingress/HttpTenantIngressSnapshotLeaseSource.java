@@ -27,7 +27,7 @@ import top.egon.cola.platform.tianquan.shoubing.starter.ingress.dto.TenantIngres
 public final class HttpTenantIngressSnapshotLeaseSource implements TenantIngressSnapshotLeaseSource, AutoCloseable {
     public static final String SCOPE = "service:tenant-ingress:snapshot";
     public static final String PATH = "/internal/v1/tenant-ingress/snapshot-leases:resolve";
-    private static final String PVE_TEST_FEED = "http://tianshu-admin-http-stable.stellar-platform-test.svc.cluster.local:18080" + PATH;
+    private static final String PVE_TEST_FEED = "http://tianshu-admin-http-stable.ziwei-test.svc.cluster.local:18080" + PATH;
     private static final int MAX_RESPONSE = 32 * 1024 * 1024;
     private final URI endpoint;
     private final String credentialIssuer;
