@@ -22,10 +22,14 @@ public record OAuthHumanIssuerBindingBO(long tenantId, URI issuer, List<ClientBi
             "yuheng", Set.of("/yuheng/auth/oidc/callback/yuheng-path-v1", "/yuheng/auth/oidc/popup/yuheng-path-v1",
                     "/auth/oidc/child-popup/yuheng/yuheng-path-v1"),
             "tianshu", Set.of("/tianshu/auth/oidc/callback/tianshu-path-v1", "/tianshu/auth/oidc/popup/tianshu-path-v1",
-                    "/auth/oidc/child-popup/tianshu/tianshu-path-v1"));
+                    "/auth/oidc/child-popup/tianshu/tianshu-path-v1"),
+            "yaoguang", Set.of("/yaoguang/auth/oidc/callback/yaoguang-path-v1", "/yaoguang/auth/oidc/popup/yaoguang-path-v1",
+                    "/auth/oidc/child-popup/yaoguang/yaoguang-path-v1"),
+            "tianji", Set.of("/tianji/auth/oidc/callback/tianji-path-v1", "/tianji/auth/oidc/popup/tianji-path-v1",
+                    "/auth/oidc/child-popup/tianji/tianji-path-v1"));
 
     public OAuthHumanIssuerBindingBO {
-        if (tenantId <= 0 || !isHumanOrigin(issuer) || clients == null || clients.isEmpty() || clients.size() > 4) {
+        if (tenantId <= 0 || !isHumanOrigin(issuer) || clients == null || clients.isEmpty() || clients.size() > REDIRECTS.size()) {
             throw invalid();
         }
         clients = List.copyOf(clients);
