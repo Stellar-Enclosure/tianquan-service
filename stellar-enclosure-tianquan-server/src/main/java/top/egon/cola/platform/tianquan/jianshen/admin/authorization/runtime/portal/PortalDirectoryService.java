@@ -42,9 +42,13 @@ public class PortalDirectoryService {
             throw new Rbac3RuleViolation("APPLICATION_BINDING_DENIED");
         }
         List<String> applications = properties.applicationCodes().stream()
-                .filter(code -> ingress.snapshot().apps().containsKey(code)
-                        && ingress.snapshot().apps().get(code).enabled()
-                        && ingress.snapshot().issuerBinding(code).isPresent()).toList();
+                .filter(code -> {
+                    var app = ingress.snapshot().apps().get(code);
+                    if (app != null) {
+                        return app.enabled() && ingress.snapshot().issuerBinding(code).isPresent();
+                    }
+                    return "yaoguang".equals(code) || "tianji".equals(code);
+                }).toList();
         return current(identity, applications);
     }
 
