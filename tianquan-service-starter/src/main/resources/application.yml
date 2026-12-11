@@ -17,7 +17,7 @@ spring:
   application:
     name: tianquan-service
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tianquan}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tianquan?stringtype=unspecified}
     username: ${SPRING_DATASOURCE_USERNAME:tianquan}
     password: ${SPRING_DATASOURCE_PASSWORD:tianquan}
     driver-class-name: ${SPRING_DATASOURCE_DRIVER:org.postgresql.Driver}
