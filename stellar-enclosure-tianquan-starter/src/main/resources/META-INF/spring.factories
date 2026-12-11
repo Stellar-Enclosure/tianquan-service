@@ -1,2 +1,0 @@
-org.springframework.boot.EnvironmentPostProcessor=\
-top.egon.cola.platform.tianquan.starter.TianquanEnvironmentPostProcessor

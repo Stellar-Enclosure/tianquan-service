@@ -1,0 +1,32 @@
+server:
+  port: ${SERVER_PORT:18120}
+
+management:
+  server:
+    port: ${MANAGEMENT_PORT:9090}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+spring:
+  application:
+    name: tianquan-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tianquan}
+    username: ${SPRING_DATASOURCE_USERNAME:tianquan}
+    password: ${SPRING_DATASOURCE_PASSWORD:tianquan}
+    driver-class-name: ${SPRING_DATASOURCE_DRIVER:org.postgresql.Driver}
+  flyway:
+    enabled: false
+  http:
+    converters:
+      preferred-json-mapper: jackson2
+
+tianquan:
+  flyway:
+    enabled: ${TIANQUAN_FLYWAY_ENABLED:true}

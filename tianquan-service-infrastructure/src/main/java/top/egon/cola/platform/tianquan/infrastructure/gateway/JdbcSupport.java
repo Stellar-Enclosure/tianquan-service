@@ -1,0 +1,73 @@
+package top.egon.cola.platform.tianquan.infrastructure.gateway;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import top.egon.cola.platform.tianquan.common.TianquanBizException;
+
+import java.sql.PreparedStatement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+final class JdbcSupport {
+
+    private JdbcSupport() {}
+
+    static long insertReturningId(JdbcTemplate jdbc, String sql, Object... args) {
+        KeyHolder kh = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement(sql, new String[]{"id"});
+            for (int i = 0; i < args.length; i++) {
+                ps.setObject(i + 1, args[i]);
+            }
+            return ps;
+        }, kh);
+        Map<String, Object> keys = kh.getKeys();
+        if (keys != null && keys.get("id") instanceof Number n) return n.longValue();
+        Number key = kh.getKey();
+        return key != null ? key.longValue() : 0L;
+    }
+
+    static boolean matches(Object value, String filter) {
+        if (filter == null || filter.isBlank()) return true;
+        return str(value).toLowerCase().contains(filter.trim().toLowerCase());
+    }
+
+    static boolean matchesExact(Object value, String filter) {
+        if (filter == null || filter.isBlank()) return true;
+        return str(value).equalsIgnoreCase(filter.trim());
+    }
+
+    static String requireText(Map<String, Object> body, String key, String err) {
+        String val = str(body.get(key));
+        if (val.isBlank()) throw TianquanBizException.badRequest(err);
+        return val;
+    }
+
+    static String str(Object o) { return o == null ? "" : String.valueOf(o).trim(); }
+    static String strOrDefault(Object o, String def) { String s = str(o); return s.isBlank() ? def : s; }
+
+    static Long toLong(Object o) {
+        if (o instanceof Number n) return n.longValue();
+        if (o instanceof String s && !s.isBlank()) return Long.parseLong(s.trim());
+        return null;
+    }
+
+    static List<Long> toLongList(Object o) {
+        if (!(o instanceof List<?> list)) return List.of();
+        List<Long> out = new ArrayList<>();
+        for (Object item : list) {
+            Long v = toLong(item);
+            if (v != null) out.add(v);
+        }
+        return out;
+    }
+
+    static List<String> toStringList(Object o) {
+        if (!(o instanceof List<?> list)) return List.of();
+        List<String> out = new ArrayList<>();
+        for (Object x : list) if (x != null && !String.valueOf(x).isBlank()) out.add(String.valueOf(x).trim());
+        return out;
+    }
+}

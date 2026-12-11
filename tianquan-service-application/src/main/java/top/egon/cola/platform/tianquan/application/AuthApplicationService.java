@@ -1,0 +1,40 @@
+package top.egon.cola.platform.tianquan.application;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import top.egon.cola.platform.tianquan.domain.gateway.AuthGateway;
+import top.egon.cola.platform.tianquan.facade.ActorContext;
+import top.egon.cola.platform.tianquan.facade.MePermissionsView;
+
+import java.util.Map;
+
+@Service
+public class AuthApplicationService {
+
+    private final AuthGateway authGateway;
+
+    public AuthApplicationService(AuthGateway authGateway) {
+        this.authGateway = authGateway;
+    }
+
+    @Transactional
+    public Map<String, Object> login(String tenantCode, String username, String password,
+                                     String channel, String platform, String ip) {
+        return authGateway.login(tenantCode, username, password, channel, platform, ip);
+    }
+
+    @Transactional
+    public void logout(String sessionKey) {
+        authGateway.logout(sessionKey);
+    }
+
+    @Transactional(readOnly = true)
+    public ActorContext resolveByToken(String bearerToken, String requestedTenantCode) {
+        return authGateway.resolveByToken(bearerToken, requestedTenantCode);
+    }
+
+    @Transactional(readOnly = true)
+    public MePermissionsView loadMePermissions(ActorContext actor) {
+        return authGateway.loadMePermissions(actor);
+    }
+}
