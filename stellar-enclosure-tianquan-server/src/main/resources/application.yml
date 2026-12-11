@@ -147,6 +147,10 @@ egon:
     catalog-sync:
       on-startup: true
     flyway:
+      unified-enabled: ${TIANQUAN_UNIFIED_FLYWAY_ENABLED:true}
+      unified-schema: ${TIANQUAN_UNIFIED_SCHEMA:public}
+      unified-history-table: flyway_schema_history_tianquan
+      unified-location: classpath:db/migration/tianquan
       enabled: ${TIANQUAN_FLYWAY_ENABLED:false}
       migrate-on-startup: true
       baseline-on-migrate: true

@@ -89,8 +89,8 @@ class TianquanMePermissionsControllerTest {
                     5L,
                     9L,
                     List.of("role-admin"),
-                    Set.of("tianquan:user:read", "tianquan:user:create", "tianquan:role:read"),
-                    Map.of("tianquan:user:read", userReadScope),
+                    Set.of("tianquan.page.users", "user:create", "tianquan.page.roles"),
+                    Map.of("tianquan.page.users", userReadScope),
                     Map.of(),
                     "sha256:snap",
                     now,
@@ -121,13 +121,13 @@ class TianquanMePermissionsControllerTest {
             assertThat(response.authVersion()).isEqualTo(5L);
             assertThat(response.policyVersion()).isEqualTo(9L);
             assertThat(response.permCodes()).containsExactly(
-                    "tianquan:role:read",
-                    "tianquan:user:create",
-                    "tianquan:user:read"
+                    "tianquan.page.roles",
+                    "tianquan.page.users",
+                    "user:create"
             );
-            assertThat(response.menus()).extracting("code").containsExactly("tianquan-users", "tianquan-roles");
-            assertThat(response.menus().getFirst().actions()).containsExactly("tianquan:user:create");
-            assertThat(response.dataScopes()).containsKey("tianquan:user:read");
+            assertThat(response.menus()).extracting("code").containsExactly("tianquan.page.users", "tianquan.page.roles");
+            assertThat(response.menus().getFirst().actions()).containsExactly("user:create");
+            assertThat(response.dataScopes()).containsKey("tianquan.page.users");
         } finally {
             SecurityContextHolder.clearContext();
             context.close();

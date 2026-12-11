@@ -8,7 +8,19 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("egon.tianquan.flyway")
 public class TianquanFlywayProperties {
 
-    /** Enables dual-schema Flyway configuration on the shared DataSource. */
+    /** Enables single-file unified Tianquan Flyway auto-migration on startup (default: true). */
+    private boolean unifiedEnabled = true;
+
+    /** Target schema for unified Tianquan tables (default: public). */
+    private String unifiedSchema = "public";
+
+    /** Flyway history table for unified Tianquan schema. */
+    private String unifiedHistoryTable = "flyway_schema_history_tianquan";
+
+    /** Flyway migration location for the single unified Tianquan SQL script. */
+    private String unifiedLocation = "classpath:db/migration/tianquan";
+
+    /** Enables legacy dual-schema Flyway configuration on the shared DataSource. */
     private boolean enabled;
 
     /** Runs both schema migrations automatically on startup when enabled. */
@@ -34,6 +46,38 @@ public class TianquanFlywayProperties {
 
     /** Flyway migration locations for the RBAC3 schema. */
     private String rbac3Location = "classpath:db/migration/rbac3";
+
+    public boolean isUnifiedEnabled() {
+        return unifiedEnabled;
+    }
+
+    public void setUnifiedEnabled(boolean unifiedEnabled) {
+        this.unifiedEnabled = unifiedEnabled;
+    }
+
+    public String getUnifiedSchema() {
+        return unifiedSchema;
+    }
+
+    public void setUnifiedSchema(String unifiedSchema) {
+        this.unifiedSchema = unifiedSchema;
+    }
+
+    public String getUnifiedHistoryTable() {
+        return unifiedHistoryTable;
+    }
+
+    public void setUnifiedHistoryTable(String unifiedHistoryTable) {
+        this.unifiedHistoryTable = unifiedHistoryTable;
+    }
+
+    public String getUnifiedLocation() {
+        return unifiedLocation;
+    }
+
+    public void setUnifiedLocation(String unifiedLocation) {
+        this.unifiedLocation = unifiedLocation;
+    }
 
     public boolean isEnabled() {
         return enabled;
