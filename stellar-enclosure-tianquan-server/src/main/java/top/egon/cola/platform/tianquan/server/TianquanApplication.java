@@ -1,11 +1,16 @@
 package top.egon.cola.platform.tianquan.server;
 
+import jakarta.validation.Validator;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.MapPropertySource;
+import top.egon.cola.component.common.core.validation.ValidationUtils;
 import top.egon.cola.platform.tianquan.jianshen.admin.Rbac3AdminApplication;
 import top.egon.cola.platform.tianquan.jianshen.admin.bootstrap.controller.cli.PermissionBootstrapCli;
 import top.egon.cola.platform.tianquan.jianshen.admin.bootstrap.controller.cli.Rbac3PlatformAdminBootstrapCli;
@@ -27,6 +32,12 @@ import top.egon.cola.platform.tianquan.shoubing.admin.support.bootstrap.Shoubing
 })
 @EntityScan(basePackages = "top.egon.cola.platform.tianquan")
 public class TianquanApplication {
+
+    @Bean
+    @Primary
+    public ValidationUtils primaryValidationUtils(ObjectProvider<Validator> validatorProvider) {
+        return new ValidationUtils(validatorProvider.getIfAvailable());
+    }
 
     public static void main(String[] args) {
         if (args.length > 0 && PermissionIdentityBootstrapCli.COMMAND.equals(args[0])) {
