@@ -26,7 +26,9 @@ public record OAuthHumanIssuerBindingBO(long tenantId, URI issuer, List<ClientBi
             "yaoguang", Set.of("/yaoguang/auth/oidc/callback/yaoguang-path-v1", "/yaoguang/auth/oidc/popup/yaoguang-path-v1",
                     "/auth/oidc/child-popup/yaoguang/yaoguang-path-v1"),
             "tianji", Set.of("/tianji/auth/oidc/callback/tianji-path-v1", "/tianji/auth/oidc/popup/tianji-path-v1",
-                    "/auth/oidc/child-popup/tianji/tianji-path-v1"));
+                    "/auth/oidc/child-popup/tianji/tianji-path-v1"),
+            "tianxuan", Set.of("/tianxuan/auth/oidc/callback/tianxuan-path-v1", "/tianxuan/auth/oidc/popup/tianxuan-path-v1",
+                    "/auth/oidc/child-popup/tianxuan/tianxuan-path-v1"));
 
     public OAuthHumanIssuerBindingBO {
         if (tenantId <= 0 || !isHumanOrigin(issuer) || clients == null || clients.isEmpty() || clients.size() > REDIRECTS.size()) {

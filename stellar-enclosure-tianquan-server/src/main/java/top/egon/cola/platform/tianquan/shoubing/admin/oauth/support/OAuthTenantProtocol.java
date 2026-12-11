@@ -64,7 +64,7 @@ public final class OAuthTenantProtocol {
                 .map(candidate -> candidate.appCode()).findFirst().orElse(null);
         if (appCode == null) { return false; }
         var app = ingress.snapshot().apps().get(appCode);
-        if (app == null && ("yaoguang".equals(appCode) || "tianji".equals(appCode))) {
+        if (app == null && ("yaoguang".equals(appCode) || "tianji".equals(appCode) || "tianxuan".equals(appCode))) {
             return realm.permitsProtocolClient(client);
         }
         return app != null && (app.enabled() || revoking)

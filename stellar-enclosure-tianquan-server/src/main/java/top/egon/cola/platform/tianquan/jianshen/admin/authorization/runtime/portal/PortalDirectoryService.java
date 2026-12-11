@@ -47,7 +47,7 @@ public class PortalDirectoryService {
                     if (app != null) {
                         return app.enabled() && ingress.snapshot().issuerBinding(code).isPresent();
                     }
-                    return "yaoguang".equals(code) || "tianji".equals(code);
+                    return "yaoguang".equals(code) || "tianji".equals(code) || "tianxuan".equals(code);
                 }).toList();
         return current(identity, applications);
     }
