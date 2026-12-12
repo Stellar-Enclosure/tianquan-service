@@ -51,6 +51,11 @@ public class DirectoryApplicationService {
     }
 
     @Transactional
+    public Map<String, Object> bindTenantAdmins(ActorContext actor, long id, Map<String, Object> body) {
+        return directoryGateway.bindTenantAdmins(actor, id, body);
+    }
+
+    @Transactional
     public Map<String, Object> syncTenantRoutes(ActorContext actor, long id) {
         return directoryGateway.syncTenantRoutes(actor, id);
     }

@@ -342,4 +342,62 @@ class TianquanColaPlatformTest {
                 .andExpect(jsonPath("$.data.page.pageNo").value(1))
                 .andExpect(jsonPath("$.data.page.pageSize").value(10));
     }
+
+    @Test
+    void shouldBindExistingAndNewTenantAdminAccountsAndAllowTenantLogin() throws Exception {
+        String superToken = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "Tenant Admin Bind Test");
+
+        // 1. Seeded tenants expose adminUsers in /tenants/page
+        mockMvc.perform(get("/api/v1/tianquan/tenants/page")
+                        .param("code", "test1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].adminUsers[0].username").value("tenant-admin"));
+
+        // 2. Create a new tenant and bind a newly created admin account via PUT /tenants/{id}/admins
+        MvcResult createRes = mockMvc.perform(post("/api/v1/tianquan/tenants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "code", "nova",
+                                "name", "新星企业",
+                                "subdomain", "nova",
+                                "subscribedApps", List.of("tianquan", "tianshu"),
+                                "status", "ACTIVE"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        Map<String, Object> createdRoot = mapper.readValue(createRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        @SuppressWarnings("unchecked")
+        long novaId = ((Number) ((Map<String, Object>) createdRoot.get("data")).get("id")).longValue();
+
+        mockMvc.perform(put("/api/v1/tianquan/tenants/" + novaId + "/admins")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "userIds", List.of(1002L),
+                                "newAdmin", Map.of(
+                                        "username", "nova-admin",
+                                        "realName", "新星租户管理员",
+                                        "password", "Nova@2026",
+                                        "mobile", "+8613900008888",
+                                        "email", "nova-admin@nova.egon.top"
+                                )
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.adminUsers.length()").value(2));
+
+        // 3. The newly created & bound tenant admin can log directly into nova and holds TENANT_ADMIN
+        String novaAdminToken = loginAndGetToken("nova", "nova-admin", "Nova@2026", "BROWSER", "Nova Browser");
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + novaAdminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tenantCode").value("nova"))
+                .andExpect(jsonPath("$.data.roleCodes[0]").value("TENANT_ADMIN"));
+
+        // Cleanup nova tenant
+        mockMvc.perform(delete("/api/v1/tianquan/tenants/" + novaId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk());
+    }
 }

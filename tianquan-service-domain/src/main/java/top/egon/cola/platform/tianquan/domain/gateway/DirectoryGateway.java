@@ -11,6 +11,7 @@ public interface DirectoryGateway {
     Map<String, Object> createTenant(ActorContext actor, Map<String, Object> body);
     Map<String, Object> updateTenant(ActorContext actor, long id, Map<String, Object> body);
     Map<String, Object> updateTenantApps(ActorContext actor, long id, Map<String, Object> body);
+    Map<String, Object> bindTenantAdmins(ActorContext actor, long id, Map<String, Object> body);
     Map<String, Object> syncTenantRoutes(ActorContext actor, long id);
     void deleteTenant(ActorContext actor, long id);
 

@@ -468,6 +468,7 @@ INSERT INTO tq_resource_action (id, menu_id, code, name) VALUES
 (1011, 101, 'tenant:create',          '新增租户'),
 (1012, 101, 'tenant:edit',            '编辑 / 启停租户'),
 (1013, 101, 'tenant:apps',            '开通应用配置'),
+(1014, 101, 'tenant:admins',          '绑定租户管理员'),
 (1021, 102, 'region:create',          '新增区划'),
 (1022, 102, 'region:edit',            '编辑区划'),
 (1023, 102, 'region:delete',          '删除区划'),
@@ -522,6 +523,7 @@ INSERT INTO tq_resource_field (id, menu_id, field_key, name, sensitive, default_
 (10105, 101, 'tenant.contactName',     '联系人',   FALSE, 'WRITABLE'),
 (10106, 101, 'tenant.contactPhone',    '联系电话', TRUE,  'MASKED'),
 (10107, 101, 'tenant.status',          '租户状态', FALSE, 'READONLY'),
+(10108, 101, 'tenant.adminUsers',      '租户管理员', FALSE, 'WRITABLE'),
 (10201, 102, 'region.name',            '区划名称', FALSE, 'WRITABLE'),
 (10202, 102, 'region.code',            '区划编码', FALSE, 'WRITABLE'),
 (10203, 102, 'region.levelNo',         '监管层级', FALSE, 'READONLY'),
@@ -627,7 +629,7 @@ ON CONFLICT DO NOTHING;
 
 -- 5.9 预置角色操作按钮权限（严格 <= 页面查询范围）
 INSERT INTO tq_role_action_grant (role_id, action_id, data_scope, scope_targets) VALUES
-(3, 1011, 'FOLLOW_PAGE', '[]'), (3, 1012, 'FOLLOW_PAGE', '[]'), (3, 1013, 'FOLLOW_PAGE', '[]'),
+(3, 1011, 'FOLLOW_PAGE', '[]'), (3, 1012, 'FOLLOW_PAGE', '[]'), (3, 1013, 'FOLLOW_PAGE', '[]'), (3, 1014, 'FOLLOW_PAGE', '[]'),
 (3, 1021, 'FOLLOW_PAGE', '[]'), (3, 1022, 'FOLLOW_PAGE', '[]'), (3, 1023, 'FOLLOW_PAGE', '[]'), (3, 1024, 'FOLLOW_PAGE', '[]'),
 (3, 1031, 'FOLLOW_PAGE', '[]'), (3, 1032, 'FOLLOW_PAGE', '[]'), (3, 1033, 'FOLLOW_PAGE', '[]'),
 (3, 1041, 'FOLLOW_PAGE', '[]'), (3, 1042, 'FOLLOW_PAGE', '[]'), (3, 1043, 'FOLLOW_PAGE', '[]'),

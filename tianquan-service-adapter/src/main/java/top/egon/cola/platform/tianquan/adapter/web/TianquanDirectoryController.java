@@ -62,6 +62,11 @@ public class TianquanDirectoryController {
         return TianquanApiResponse.ok(service.updateTenantApps(actorResolver.requireActor(), id, body));
     }
 
+    @PutMapping("/tenants/{id}/admins")
+    public TianquanApiResponse<Map<String, Object>> bindTenantAdmins(@PathVariable long id, @RequestBody Map<String, Object> body) {
+        return TianquanApiResponse.ok(service.bindTenantAdmins(actorResolver.requireActor(), id, body));
+    }
+
     @PostMapping("/tenants/{id}/sync-routes")
     public TianquanApiResponse<Map<String, Object>> syncTenantRoutes(@PathVariable long id) {
         return TianquanApiResponse.ok(service.syncTenantRoutes(actorResolver.requireActor(), id));

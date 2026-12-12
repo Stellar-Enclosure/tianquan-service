@@ -55,11 +55,13 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     @Override
     public List<Map<String, Object>> listTenants(ActorContext actor, String name, String code, String status) {
         actor.requireSuperAdmin();
+        Map<Long, List<Map<String, Object>>> adminsByTenant = loadAllTenantAdminsMap();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
                 "SELECT id, code, name, subdomain, domain, subscribed_apps, contact_name, contact_phone, status, route_sync_status, route_sync_message, route_synced_at, note FROM tq_tenant WHERE deleted = FALSE ORDER BY id")) {
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("status"), status)) continue;
-            out.add(toTenantMap(r));
+            long tid = ((Number) r.get("id")).longValue();
+            out.add(toTenantMap(r, adminsByTenant.getOrDefault(tid, List.of())));
         }
         return out;
     }
@@ -81,6 +83,12 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         jdbc.update("INSERT INTO tq_region_level (tenant_id, level_no, level_name) VALUES (?, 1, '省 / 直辖市'), (?, 2, '地级市'), (?, 3, '区 / 县')", id, id, id);
         jdbc.update("INSERT INTO tq_emp_no_rule (tenant_id, prefix, date_format, seq_length, next_seq) VALUES (?, ?, 'YYYY', 4, 1)",
                 id, code.toUpperCase().substring(0, Math.min(4, code.length())));
+        if (body.containsKey("adminUserIds") || body.get("newAdmin") instanceof Map<?, ?>) {
+            Map<String, Object> bindReq = new LinkedHashMap<>();
+            bindReq.put("userIds", body.get("adminUserIds"));
+            bindReq.put("newAdmin", body.get("newAdmin"));
+            bindTenantAdminsInternal(actor, id, code, name, bindReq, false);
+        }
         TenantGatewayRouteGateway.RouteSyncResult syncRes = applyRouteSync(id, code, subdomain, tenantStatus, apps);
         opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_CREATE", "SUCCESS",
                 Map.of("tenantId", id, "code", code, "name", name, "subdomain", subdomain, "domain", domain,
@@ -133,6 +141,197 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
                 Map.of("tenantId", id, "subscribedApps", apps, "cascadedRoles", cascaded, "routeSyncStatus", syncRes.status()));
         return Map.of("tenantId", id, "subscribedApps", apps, "cascadedRoles", cascaded,
                 "routeSyncStatus", syncRes.status(), "routeSyncMessage", syncRes.message());
+    }
+
+    @Override
+    public Map<String, Object> bindTenantAdmins(ActorContext actor, long id, Map<String, Object> body) {
+        actor.requireSuperAdmin();
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, code, name FROM tq_tenant WHERE id = ? AND deleted = FALSE", id);
+        if (rows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
+        Map<String, Object> t = rows.getFirst();
+        bindTenantAdminsInternal(actor, id, str(t.get("code")), str(t.get("name")), body == null ? Map.of() : body, true);
+        return loadTenantById(id);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void bindTenantAdminsInternal(ActorContext actor, long tenantId, String tenantCode, String tenantName,
+                                          Map<String, Object> body, boolean writeOpLog) {
+        Set<Long> targetUserIds = new LinkedHashSet<>(toLongList(body.get("userIds")));
+        Long newlyCreatedUserId = null;
+
+        if (body.get("newAdmin") instanceof Map<?, ?> rawNew) {
+            Map<String, Object> newAdmin = (Map<String, Object>) rawNew;
+            String username = str(newAdmin.get("username"));
+            if (!username.isEmpty()) {
+                Integer dup = jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM tq_user WHERE deleted = FALSE AND LOWER(username) = LOWER(?)",
+                        Integer.class, username);
+                if (dup != null && dup > 0) {
+                    throw TianquanBizException.conflict("登录账号已存在: " + username);
+                }
+                String password = requireText(newAdmin, "password", "新建管理员初始密码不能为空");
+                String realName = strOrDefault(newAdmin.get("realName"), username);
+                newlyCreatedUserId = insertReturningId(jdbc,
+                        "INSERT INTO tq_user (username, password_hash, real_name, avatar_url, gender, ethnicity, email, mobile, identity_docs, bank_cards, status, create_user, update_user) VALUES (?, ?, ?, '', 'UNDISCLOSED', '', ?, ?, '[]', '[]', 'ACTIVE', ?, ?)",
+                        username, "{noop}" + password, realName,
+                        str(newAdmin.get("email")), str(newAdmin.get("mobile")),
+                        actor.userId(), actor.userId());
+                targetUserIds.add(newlyCreatedUserId);
+                opLog.record(actor, "IAM_USER", "tianquan", "USER_CREATE", "SUCCESS",
+                        Map.of("userId", newlyCreatedUserId, "username", username, "realName", realName, "forTenant", tenantCode));
+            }
+        }
+
+        Map<Long, Map<String, Object>> validatedUsers = new LinkedHashMap<>();
+        for (Long uid : targetUserIds) {
+            List<Map<String, Object>> uRows = jdbc.queryForList(
+                    "SELECT id, username, real_name, status FROM tq_user WHERE id = ? AND deleted = FALSE", uid);
+            if (uRows.isEmpty()) {
+                throw TianquanBizException.badRequest("用户不存在: " + uid);
+            }
+            Map<String, Object> u = uRows.getFirst();
+            if (!"ACTIVE".equalsIgnoreCase(str(u.get("status")))) {
+                throw TianquanBizException.badRequest("用户账号已停用，请先启用: " + u.get("username"));
+            }
+            validatedUsers.put(uid, u);
+        }
+
+        long tenantAdminRoleId = resolveTenantAdminRoleId();
+
+        // Remove previous TENANT_ADMIN bindings for users not in targetUserIds (never touches SYSTEM_SUPER_ADMIN)
+        List<Map<String, Object>> currentBindings = jdbc.queryForList(
+                "SELECT sr.id AS sr_id, s.user_id FROM tq_staff_role sr JOIN tq_staff s ON s.id = sr.staff_id WHERE sr.tenant_id = ? AND sr.role_id = ?",
+                tenantId, tenantAdminRoleId);
+        for (Map<String, Object> cb : currentBindings) {
+            Long uid = toLong(cb.get("user_id"));
+            if (uid == null || !targetUserIds.contains(uid)) {
+                jdbc.update("DELETE FROM tq_staff_role WHERE id = ?", cb.get("sr_id"));
+            }
+        }
+
+        if (!validatedUsers.isEmpty()) {
+            long[] orgAndDept = ensureTenantDefaultOrgAndDept(tenantId, tenantCode, tenantName, actor.userId());
+            long defaultOrgId = orgAndDept[0];
+            long defaultDeptId = orgAndDept[1];
+
+            for (Map.Entry<Long, Map<String, Object>> entry : validatedUsers.entrySet()) {
+                long uid = entry.getKey();
+                Map<String, Object> u = entry.getValue();
+                List<Map<String, Object>> existingStaff = jdbc.queryForList(
+                        "SELECT id, status FROM tq_staff WHERE tenant_id = ? AND user_id = ? AND deleted = FALSE ORDER BY id LIMIT 1",
+                        tenantId, uid);
+                long staffId;
+                if (!existingStaff.isEmpty()) {
+                    staffId = ((Number) existingStaff.getFirst().get("id")).longValue();
+                    if (!"ACTIVE".equalsIgnoreCase(str(existingStaff.getFirst().get("status")))) {
+                        jdbc.update("UPDATE tq_staff SET status = 'ACTIVE', leave_date = '', update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ?",
+                                actor.userId(), staffId);
+                    }
+                } else {
+                    String empNo = allocateNextEmpNo(tenantId);
+                    staffId = insertReturningId(jdbc,
+                            "INSERT INTO tq_staff (tenant_id, user_id, emp_no, name, org_id, dept_id, extra_dept_ids, position_id, extra_position_ids, hire_date, leave_date, bio, work_experiences, education_experiences, resumes, status, create_user, update_user) "
+                                    + "VALUES (?, ?, ?, ?, ?, ?, '[]', NULL, '[]', ?, '', '租户管理员', '[]', '[]', '[]', 'ACTIVE', ?, ?)",
+                            tenantId, uid, empNo, strOrDefault(u.get("real_name"), str(u.get("username"))),
+                            defaultOrgId, defaultDeptId, LocalDate.now().toString(), actor.userId(), actor.userId());
+                }
+
+                Integer hasRole = jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM tq_staff_role WHERE tenant_id = ? AND staff_id = ? AND role_id = ?",
+                        Integer.class, tenantId, staffId, tenantAdminRoleId);
+                if (hasRole == null || hasRole == 0) {
+                    jdbc.update("INSERT INTO tq_staff_role (tenant_id, staff_id, role_id) VALUES (?, ?, ?)",
+                            tenantId, staffId, tenantAdminRoleId);
+                }
+            }
+        }
+
+        if (writeOpLog) {
+            List<String> usernames = validatedUsers.values().stream().map(u -> str(u.get("username"))).toList();
+            Map<String, Object> summary = new LinkedHashMap<>();
+            summary.put("tenantId", tenantId);
+            summary.put("tenantCode", tenantCode);
+            summary.put("adminUserIds", new ArrayList<>(targetUserIds));
+            summary.put("adminUsernames", usernames);
+            if (newlyCreatedUserId != null) {
+                summary.put("createdUserId", newlyCreatedUserId);
+            }
+            opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_BIND_ADMINS", "SUCCESS", summary);
+        }
+    }
+
+    private long resolveTenantAdminRoleId() {
+        List<Map<String, Object>> roles = jdbc.queryForList(
+                "SELECT id FROM tq_role WHERE deleted = FALSE AND code = 'TENANT_ADMIN' ORDER BY id LIMIT 1");
+        if (roles.isEmpty()) {
+            throw TianquanBizException.notFound("系统预置租户管理员角色 TENANT_ADMIN 不存在");
+        }
+        return ((Number) roles.getFirst().get("id")).longValue();
+    }
+
+    private long[] ensureTenantDefaultOrgAndDept(long tenantId, String tenantCode, String tenantName, Long actorUserId) {
+        String codePrefix = tenantCode.toUpperCase(java.util.Locale.ROOT);
+        List<Map<String, Object>> orgs = jdbc.queryForList(
+                "SELECT id FROM tq_org WHERE tenant_id = ? AND deleted = FALSE AND status = 'ACTIVE' ORDER BY id LIMIT 1",
+                tenantId);
+        long orgId;
+        if (!orgs.isEmpty()) {
+            orgId = ((Number) orgs.getFirst().get("id")).longValue();
+        } else {
+            orgId = insertReturningId(jdbc,
+                    "INSERT INTO tq_org (tenant_id, parent_id, region_id, code, name, legal_rep, credit_code, contact_name, contact_phone, address, status, create_user, update_user) VALUES (?, NULL, NULL, ?, ?, '', '', '', '', '', 'ACTIVE', ?, ?)",
+                    tenantId, codePrefix + "-HQ", tenantName + "总部", actorUserId, actorUserId);
+        }
+
+        List<Map<String, Object>> depts = jdbc.queryForList(
+                "SELECT id FROM tq_dept WHERE tenant_id = ? AND org_id = ? AND deleted = FALSE AND status = 'ACTIVE' ORDER BY id LIMIT 1",
+                tenantId, orgId);
+        long deptId;
+        if (!depts.isEmpty()) {
+            deptId = ((Number) depts.getFirst().get("id")).longValue();
+        } else {
+            deptId = insertReturningId(jdbc,
+                    "INSERT INTO tq_dept (tenant_id, org_id, parent_id, code, name, manager_staff_id, status, create_user, update_user) VALUES (?, ?, NULL, ?, '综合管理部', NULL, 'ACTIVE', ?, ?)",
+                    tenantId, orgId, codePrefix + "-ADMIN", actorUserId, actorUserId);
+        }
+        return new long[]{orgId, deptId};
+    }
+
+    private Map<Long, List<Map<String, Object>>> loadAllTenantAdminsMap() {
+        Map<Long, Map<Long, Map<String, Object>>> grouped = new LinkedHashMap<>();
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT sr.tenant_id, u.id AS user_id, s.id AS staff_id, u.username, u.real_name, u.mobile, u.email, r.code AS role_code, r.name AS role_name "
+                        + "FROM tq_staff_role sr "
+                        + "JOIN tq_staff s ON s.id = sr.staff_id AND s.deleted = FALSE AND s.status = 'ACTIVE' "
+                        + "JOIN tq_user u ON u.id = s.user_id AND u.deleted = FALSE "
+                        + "JOIN tq_role r ON r.id = sr.role_id AND r.deleted = FALSE "
+                        + "WHERE r.code IN ('TENANT_ADMIN', 'SYSTEM_SUPER_ADMIN') "
+                        + "ORDER BY sr.tenant_id, CASE WHEN r.code = 'SYSTEM_SUPER_ADMIN' THEN 0 ELSE 1 END, u.id");
+        for (Map<String, Object> r : rows) {
+            long tid = ((Number) r.get("tenant_id")).longValue();
+            long uid = ((Number) r.get("user_id")).longValue();
+            Map<Long, Map<String, Object>> byUser = grouped.computeIfAbsent(tid, k -> new LinkedHashMap<>());
+            if (!byUser.containsKey(uid)) {
+                String roleCode = str(r.get("role_code"));
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("userId", uid);
+                item.put("staffId", ((Number) r.get("staff_id")).longValue());
+                item.put("username", str(r.get("username")));
+                item.put("realName", str(r.get("real_name")));
+                item.put("mobile", str(r.get("mobile")));
+                item.put("email", str(r.get("email")));
+                item.put("roleCode", roleCode);
+                item.put("roleName", str(r.get("role_name")));
+                item.put("superAdmin", "SYSTEM_SUPER_ADMIN".equals(roleCode));
+                byUser.put(uid, item);
+            }
+        }
+        Map<Long, List<Map<String, Object>>> result = new LinkedHashMap<>();
+        for (Map.Entry<Long, Map<Long, Map<String, Object>>> e : grouped.entrySet()) {
+            result.put(e.getKey(), new ArrayList<>(e.getValue().values()));
+        }
+        return result;
     }
 
     @Override
@@ -222,10 +421,11 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, code, name, subdomain, domain, subscribed_apps, contact_name, contact_phone, status, route_sync_status, route_sync_message, route_synced_at, note FROM tq_tenant WHERE id = ?", id);
         if (rows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
-        return toTenantMap(rows.getFirst());
+        List<Map<String, Object>> admins = loadAllTenantAdminsMap().getOrDefault(id, List.of());
+        return toTenantMap(rows.getFirst(), admins);
     }
 
-    private Map<String, Object> toTenantMap(Map<String, Object> r) {
+    private Map<String, Object> toTenantMap(Map<String, Object> r, List<Map<String, Object>> adminUsers) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.get("id"));
         m.put("code", r.get("code"));
@@ -234,6 +434,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         m.put("domain", r.get("domain"));
         m.put("baseDomain", routeGateway.baseDomain());
         m.put("subscribedApps", json.parseStringList(r.get("subscribed_apps")));
+        m.put("adminUsers", adminUsers == null ? List.of() : adminUsers);
         m.put("contactName", r.get("contact_name"));
         m.put("contactPhone", r.get("contact_phone"));
         m.put("status", r.get("status"));
