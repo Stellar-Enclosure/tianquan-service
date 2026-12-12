@@ -11,13 +11,18 @@ import top.egon.cola.platform.tianquan.domain.gateway.TenantGatewayRouteGateway;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
 import top.egon.cola.platform.tianquan.infrastructure.json.TianquanJsonSupport;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import static top.egon.cola.platform.tianquan.infrastructure.gateway.JdbcSupport.*;
@@ -56,12 +61,13 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     public List<Map<String, Object>> listTenants(ActorContext actor, String name, String code, String status) {
         actor.requireSuperAdmin();
         Map<Long, List<Map<String, Object>>> adminsByTenant = loadAllTenantAdminsMap();
+        Map<Long, List<Map<String, Object>>> subsByTenant = loadTenantSubscriptionsMap(null);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
                 "SELECT id, code, name, subdomain, domain, subscribed_apps, contact_name, contact_phone, status, route_sync_status, route_sync_message, route_synced_at, note FROM tq_tenant WHERE deleted = FALSE ORDER BY id")) {
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("status"), status)) continue;
             long tid = ((Number) r.get("id")).longValue();
-            out.add(toTenantMap(r, adminsByTenant.getOrDefault(tid, List.of())));
+            out.add(toTenantMap(r, adminsByTenant.getOrDefault(tid, List.of()), subsByTenant.getOrDefault(tid, List.of())));
         }
         return out;
     }
@@ -69,30 +75,34 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     @Override
     public Map<String, Object> createTenant(ActorContext actor, Map<String, Object> body) {
         actor.requireSuperAdmin();
-        String code = requireText(body, "code", "租户编码不能为空").toLowerCase(java.util.Locale.ROOT);
+        String code = requireText(body, "code", "租户编码不能为空").toLowerCase(Locale.ROOT);
         String name = requireText(body, "name", "租户名称不能为空");
         String subdomain = normalizeAndValidateSubdomain(str(body.get("subdomain")), str(body.get("domain")), null);
-        String domain = subdomain.isEmpty() ? str(body.get("domain")).toLowerCase(java.util.Locale.ROOT) : routeGateway.buildDomain(subdomain);
+        String domain = subdomain.isEmpty() ? str(body.get("domain")).toLowerCase(Locale.ROOT) : routeGateway.buildDomain(subdomain);
         String tenantStatus = strOrDefault(body.get("status"), "ACTIVE");
-        List<String> apps = ensureTianquanIncluded(toStringList(body.get("subscribedApps")));
+        Map<String, AppSubscriptionSpec> desired = resolveDesiredSubscriptions(body, Map.of());
+        List<String> configuredApps = new ArrayList<>(desired.keySet());
         long id = insertReturningId(jdbc,
                 "INSERT INTO tq_tenant (code, name, subdomain, domain, subscribed_apps, contact_name, contact_phone, status, note, create_user, update_user) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                code, name, subdomain, domain, json.toJson(apps, "[\"tianquan\"]"),
+                code, name, subdomain, domain, json.toJson(configuredApps, "[\"tianquan\"]"),
                 str(body.get("contactName")), str(body.get("contactPhone")),
                 tenantStatus, str(body.get("note")), actor.userId(), actor.userId());
+        applySubscriptionDiff(actor, id, Map.of(), desired);
         jdbc.update("INSERT INTO tq_region_level (tenant_id, level_no, level_name) VALUES (?, 1, '省 / 直辖市'), (?, 2, '地级市'), (?, 3, '区 / 县')", id, id, id);
         jdbc.update("INSERT INTO tq_emp_no_rule (tenant_id, prefix, date_format, seq_length, next_seq) VALUES (?, ?, 'YYYY', 4, 1)",
-                id, code.toUpperCase().substring(0, Math.min(4, code.length())));
+                id, code.toUpperCase(Locale.ROOT).substring(0, Math.min(4, code.length())));
         if (body.containsKey("adminUserIds") || body.get("newAdmin") instanceof Map<?, ?>) {
             Map<String, Object> bindReq = new LinkedHashMap<>();
             bindReq.put("userIds", body.get("adminUserIds"));
             bindReq.put("newAdmin", body.get("newAdmin"));
             bindTenantAdminsInternal(actor, id, code, name, bindReq, false);
         }
-        TenantGatewayRouteGateway.RouteSyncResult syncRes = applyRouteSync(id, code, subdomain, tenantStatus, apps);
+        List<Map<String, Object>> subs = loadTenantSubscriptionsMap(id).getOrDefault(id, List.of());
+        List<String> effectiveApps = extractEffectiveApps(subs);
+        TenantGatewayRouteGateway.RouteSyncResult syncRes = applyRouteSync(id, code, subdomain, tenantStatus, effectiveApps);
         opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_CREATE", "SUCCESS",
                 Map.of("tenantId", id, "code", code, "name", name, "subdomain", subdomain, "domain", domain,
-                        "subscribedApps", apps, "routeSyncStatus", syncRes.status()));
+                        "subscribedApps", effectiveApps, "configuredApps", configuredApps, "routeSyncStatus", syncRes.status()));
         return loadTenantById(id);
     }
 
@@ -108,7 +118,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         String rawSub = body.containsKey("subdomain") ? str(body.get("subdomain")) : str(existing.get("subdomain"));
         String rawDomain = body.containsKey("domain") ? str(body.get("domain")) : str(existing.get("domain"));
         String subdomain = normalizeAndValidateSubdomain(rawSub, rawDomain, id);
-        String domain = subdomain.isEmpty() ? rawDomain.toLowerCase(java.util.Locale.ROOT) : routeGateway.buildDomain(subdomain);
+        String domain = subdomain.isEmpty() ? rawDomain.toLowerCase(Locale.ROOT) : routeGateway.buildDomain(subdomain);
         String tenantStatus = strOrDefault(body.get("status"), "ACTIVE");
         if ("control".equalsIgnoreCase(code) && !"ACTIVE".equalsIgnoreCase(tenantStatus)) {
             throw TianquanBizException.badRequest("平台总控租户 control 不允许停用");
@@ -116,8 +126,8 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         jdbc.update("UPDATE tq_tenant SET name = ?, subdomain = ?, domain = ?, contact_name = ?, contact_phone = ?, status = ?, note = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE",
                 name, subdomain, domain, str(body.get("contactName")), str(body.get("contactPhone")),
                 tenantStatus, str(body.get("note")), actor.userId(), id);
-        List<String> apps = json.parseStringList(existing.get("subscribed_apps"));
-        TenantGatewayRouteGateway.RouteSyncResult syncRes = applyRouteSync(id, code, subdomain, tenantStatus, apps);
+        List<String> effectiveApps = extractEffectiveApps(loadTenantSubscriptionsMap(id).getOrDefault(id, List.of()));
+        TenantGatewayRouteGateway.RouteSyncResult syncRes = applyRouteSync(id, code, subdomain, tenantStatus, effectiveApps);
         opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_UPDATE", "SUCCESS",
                 Map.of("tenantId", id, "name", name, "subdomain", subdomain, "domain", domain,
                         "status", tenantStatus, "routeSyncStatus", syncRes.status()));
@@ -131,16 +141,39 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
                 "SELECT id, code, subdomain, status FROM tq_tenant WHERE id = ? AND deleted = FALSE", id);
         if (existingRows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
         Map<String, Object> existing = existingRows.getFirst();
-        List<String> apps = ensureTianquanIncluded(toStringList(body.get("subscribedApps")));
+
+        Map<String, AppSubscriptionSpec> currentSpecs = loadExistingSubscriptionSpecs(id);
+        Map<String, AppSubscriptionSpec> desired = resolveDesiredSubscriptions(body == null ? Map.of() : body, currentSpecs);
+        boolean anyRemoved = applySubscriptionDiff(actor, id, currentSpecs, desired);
+
+        List<String> configuredApps = new ArrayList<>(desired.keySet());
         jdbc.update("UPDATE tq_tenant SET subscribed_apps = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE",
-                json.toJson(apps, "[\"tianquan\"]"), actor.userId(), id);
-        List<String> cascaded = rbac.cascadePruneTenant(id);
+                json.toJson(configuredApps, "[\"tianquan\"]"), actor.userId(), id);
+
+        List<String> cascaded = anyRemoved ? rbac.cascadePruneTenant(id) : List.of();
+        List<Map<String, Object>> subs = loadTenantSubscriptionsMap(id).getOrDefault(id, List.of());
+        List<String> effectiveApps = extractEffectiveApps(subs);
         TenantGatewayRouteGateway.RouteSyncResult syncRes = applyRouteSync(
-                id, str(existing.get("code")), str(existing.get("subdomain")), str(existing.get("status")), apps);
-        opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_SUBSCRIPTION_UPDATE", "SUCCESS",
-                Map.of("tenantId", id, "subscribedApps", apps, "cascadedRoles", cascaded, "routeSyncStatus", syncRes.status()));
-        return Map.of("tenantId", id, "subscribedApps", apps, "cascadedRoles", cascaded,
-                "routeSyncStatus", syncRes.status(), "routeSyncMessage", syncRes.message());
+                id, str(existing.get("code")), str(existing.get("subdomain")), str(existing.get("status")), effectiveApps);
+
+        Map<String, Object> logSummary = new LinkedHashMap<>();
+        logSummary.put("tenantId", id);
+        logSummary.put("subscribedApps", effectiveApps);
+        logSummary.put("configuredApps", configuredApps);
+        logSummary.put("appSubscriptions", subs);
+        logSummary.put("cascadedRoles", cascaded);
+        logSummary.put("routeSyncStatus", syncRes.status());
+        opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_SUBSCRIPTION_UPDATE", "SUCCESS", logSummary);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("tenantId", id);
+        result.put("subscribedApps", effectiveApps);
+        result.put("configuredApps", configuredApps);
+        result.put("appSubscriptions", subs);
+        result.put("cascadedRoles", cascaded);
+        result.put("routeSyncStatus", syncRes.status());
+        result.put("routeSyncMessage", syncRes.message());
+        return result;
     }
 
     @Override
@@ -350,8 +383,8 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
                         subdomain, routeGateway.buildDomain(subdomain), id);
             }
         }
-        List<String> apps = json.parseStringList(t.get("subscribed_apps"));
-        TenantGatewayRouteGateway.RouteSyncResult res = applyRouteSync(id, code, subdomain, str(t.get("status")), apps);
+        List<String> effectiveApps = extractEffectiveApps(loadTenantSubscriptionsMap(id).getOrDefault(id, List.of()));
+        TenantGatewayRouteGateway.RouteSyncResult res = applyRouteSync(id, code, subdomain, str(t.get("status")), effectiveApps);
         opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_ROUTE_SYNC", "FAILED".equals(res.status()) ? "FAIL" : "SUCCESS",
                 Map.of("tenantId", id, "code", code, "subdomain", subdomain, "domain", res.domain(),
                         "routeSyncStatus", res.status(), "routes", res.routes(), "message", res.message()));
@@ -417,15 +450,169 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         return "";
     }
 
+    private record AppSubscriptionSpec(Instant effectiveFrom, Instant effectiveTo) {}
+
+    private Map<String, AppSubscriptionSpec> loadExistingSubscriptionSpecs(long tenantId) {
+        Map<String, AppSubscriptionSpec> out = new LinkedHashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT app_code, effective_from, effective_to FROM tq_tenant_app_subscription WHERE tenant_id = ? ORDER BY id",
+                tenantId)) {
+            String code = str(r.get("app_code")).toLowerCase(Locale.ROOT);
+            Instant from = toInstantOrNull(r.get("effective_from"));
+            Instant to = toInstantOrNull(r.get("effective_to"));
+            out.put(code, new AppSubscriptionSpec(from != null ? from : Instant.now(), to));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, AppSubscriptionSpec> resolveDesiredSubscriptions(
+            Map<String, Object> body,
+            Map<String, AppSubscriptionSpec> existingMap
+    ) {
+        Set<String> validCatalogCodes = new LinkedHashSet<>(
+                jdbc.queryForList("SELECT LOWER(app_code) FROM tq_app ORDER BY sort_order, app_code", String.class));
+        Instant nowSec = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Map<String, AppSubscriptionSpec> desired = new LinkedHashMap<>();
+
+        Object rawSubs = body.containsKey("appSubscriptions") ? body.get("appSubscriptions") : body.get("subscriptions");
+        if (rawSubs instanceof List<?> subList) {
+            for (Object item : subList) {
+                if (!(item instanceof Map<?, ?> rawMap)) continue;
+                Map<String, Object> m = (Map<String, Object>) rawMap;
+                String appCode = str(m.get("appCode")).toLowerCase(Locale.ROOT);
+                if (appCode.isEmpty()) continue;
+                if (!validCatalogCodes.isEmpty() && !validCatalogCodes.contains(appCode)) {
+                    throw TianquanBizException.badRequest("未知应用编码: " + appCode);
+                }
+                AppSubscriptionSpec prev = existingMap.get(appCode);
+                Object rawFrom = m.get("effectiveFrom");
+                Instant effFrom = (rawFrom == null || str(rawFrom).isEmpty())
+                        ? (prev != null ? prev.effectiveFrom() : nowSec)
+                        : toInstantOrNull(rawFrom);
+                Object rawTo = m.get("effectiveTo");
+                Instant effTo = (rawTo == null || str(rawTo).isEmpty()) ? null : toInstantOrNull(rawTo);
+                if (effTo != null && !effTo.isAfter(effFrom)) {
+                    throw TianquanBizException.badRequest("应用 [" + appCode + "] 的失效时间必须晚于生效时间");
+                }
+                desired.put(appCode, new AppSubscriptionSpec(effFrom, effTo));
+            }
+            if (!desired.containsKey("tianquan")) {
+                throw TianquanBizException.badRequest("基础应用「天权 (tianquan)」默认必选开通，不可取消");
+            }
+            return desired;
+        }
+
+        List<String> legacyCodes = ensureTianquanIncluded(toStringList(body.get("subscribedApps")));
+        for (String rawCode : legacyCodes) {
+            String appCode = rawCode.toLowerCase(Locale.ROOT);
+            if (!validCatalogCodes.isEmpty() && !validCatalogCodes.contains(appCode)) {
+                throw TianquanBizException.badRequest("未知应用编码: " + appCode);
+            }
+            AppSubscriptionSpec prev = existingMap.get(appCode);
+            desired.put(appCode, prev != null ? prev : new AppSubscriptionSpec(nowSec, null));
+        }
+        return desired;
+    }
+
+    private boolean applySubscriptionDiff(
+            ActorContext actor,
+            long tenantId,
+            Map<String, AppSubscriptionSpec> existingMap,
+            Map<String, AppSubscriptionSpec> desired
+    ) {
+        boolean anyRemoved = false;
+        for (String oldCode : existingMap.keySet()) {
+            if (!desired.containsKey(oldCode)) {
+                jdbc.update("DELETE FROM tq_tenant_app_subscription WHERE tenant_id = ? AND app_code = ?", tenantId, oldCode);
+                anyRemoved = true;
+            }
+        }
+        for (Map.Entry<String, AppSubscriptionSpec> e : desired.entrySet()) {
+            String appCode = e.getKey();
+            AppSubscriptionSpec spec = e.getValue();
+            Timestamp tsFrom = Timestamp.from(spec.effectiveFrom());
+            Timestamp tsTo = spec.effectiveTo() == null ? null : Timestamp.from(spec.effectiveTo());
+            AppSubscriptionSpec prev = existingMap.get(appCode);
+            if (prev == null) {
+                jdbc.update("INSERT INTO tq_tenant_app_subscription (tenant_id, app_code, effective_from, effective_to, create_user, update_user, create_time, update_time) "
+                                + "VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                        tenantId, appCode, tsFrom, tsTo, actor.userId(), actor.userId());
+            } else if (!sameSecond(prev.effectiveFrom(), spec.effectiveFrom()) || !sameSecond(prev.effectiveTo(), spec.effectiveTo())) {
+                jdbc.update("UPDATE tq_tenant_app_subscription SET effective_from = ?, effective_to = ?, update_user = ?, update_time = CURRENT_TIMESTAMP "
+                                + "WHERE tenant_id = ? AND app_code = ?",
+                        tsFrom, tsTo, actor.userId(), tenantId, appCode);
+            }
+        }
+        return anyRemoved;
+    }
+
+    private boolean sameSecond(Instant a, Instant b) {
+        if (a == null && b == null) return true;
+        if (a == null || b == null) return false;
+        return Objects.equals(a.truncatedTo(ChronoUnit.SECONDS), b.truncatedTo(ChronoUnit.SECONDS));
+    }
+
+    private Map<Long, List<Map<String, Object>>> loadTenantSubscriptionsMap(Long onlyTenantId) {
+        Map<Long, List<Map<String, Object>>> result = new LinkedHashMap<>();
+        String sql = "SELECT s.tenant_id, s.app_code, COALESCE(a.app_name, s.app_code) AS app_name, "
+                + "s.effective_from, s.effective_to, s.create_time, s.update_time "
+                + "FROM tq_tenant_app_subscription s "
+                + "LEFT JOIN tq_app a ON a.app_code = s.app_code "
+                + (onlyTenantId != null ? "WHERE s.tenant_id = ? " : "")
+                + "ORDER BY s.tenant_id, COALESCE(a.sort_order, 999), s.app_code";
+        List<Map<String, Object>> rows = onlyTenantId != null
+                ? jdbc.queryForList(sql, onlyTenantId)
+                : jdbc.queryForList(sql);
+        Instant now = Instant.now();
+        for (Map<String, Object> r : rows) {
+            long tid = ((Number) r.get("tenant_id")).longValue();
+            Instant fromInst = toInstantOrNull(r.get("effective_from"));
+            Instant toInst = toInstantOrNull(r.get("effective_to"));
+            String validityStatus;
+            if (fromInst != null && now.isBefore(fromInst)) {
+                validityStatus = "PENDING";
+            } else if (toInst != null && now.isAfter(toInst)) {
+                validityStatus = "EXPIRED";
+            } else {
+                validityStatus = "ACTIVE";
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("appCode", str(r.get("app_code")));
+            item.put("appName", str(r.get("app_name")));
+            item.put("effectiveFrom", isoUtc(fromInst));
+            item.put("effectiveTo", isoUtc(toInst));
+            item.put("createdAt", isoUtc(r.get("create_time")));
+            item.put("updatedAt", isoUtc(r.get("update_time")));
+            item.put("validityStatus", validityStatus);
+            result.computeIfAbsent(tid, k -> new ArrayList<>()).add(item);
+        }
+        return result;
+    }
+
+    private List<String> extractEffectiveApps(List<Map<String, Object>> subs) {
+        List<String> active = new ArrayList<>();
+        for (Map<String, Object> s : subs) {
+            if ("ACTIVE".equals(s.get("validityStatus"))) {
+                active.add(str(s.get("appCode")));
+            }
+        }
+        return active;
+    }
+
     private Map<String, Object> loadTenantById(long id) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, code, name, subdomain, domain, subscribed_apps, contact_name, contact_phone, status, route_sync_status, route_sync_message, route_synced_at, note FROM tq_tenant WHERE id = ?", id);
         if (rows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
         List<Map<String, Object>> admins = loadAllTenantAdminsMap().getOrDefault(id, List.of());
-        return toTenantMap(rows.getFirst(), admins);
+        List<Map<String, Object>> subs = loadTenantSubscriptionsMap(id).getOrDefault(id, List.of());
+        return toTenantMap(rows.getFirst(), admins, subs);
     }
 
-    private Map<String, Object> toTenantMap(Map<String, Object> r, List<Map<String, Object>> adminUsers) {
+    private Map<String, Object> toTenantMap(Map<String, Object> r, List<Map<String, Object>> adminUsers, List<Map<String, Object>> appSubscriptions) {
+        List<Map<String, Object>> subs = appSubscriptions == null ? List.of() : appSubscriptions;
+        List<String> effectiveApps = extractEffectiveApps(subs);
+        List<String> configuredApps = subs.stream().map(s -> str(s.get("appCode"))).toList();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.get("id"));
         m.put("code", r.get("code"));
@@ -433,7 +620,9 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         m.put("subdomain", r.get("subdomain"));
         m.put("domain", r.get("domain"));
         m.put("baseDomain", routeGateway.baseDomain());
-        m.put("subscribedApps", json.parseStringList(r.get("subscribed_apps")));
+        m.put("subscribedApps", effectiveApps);
+        m.put("configuredApps", configuredApps);
+        m.put("appSubscriptions", subs);
         m.put("adminUsers", adminUsers == null ? List.of() : adminUsers);
         m.put("contactName", r.get("contact_name"));
         m.put("contactPhone", r.get("contact_phone"));

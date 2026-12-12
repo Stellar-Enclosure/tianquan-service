@@ -72,15 +72,33 @@ final class JdbcSupport {
     }
 
     static String isoUtc(Object o) {
+        java.time.Instant inst = toInstantOrNull(o);
+        return inst != null ? inst.toString() : null;
+    }
+
+    static java.time.Instant toInstantOrNull(Object o) {
         if (o == null) return null;
-        if (o instanceof java.sql.Timestamp ts) return ts.toInstant().toString();
-        if (o instanceof java.time.Instant inst) return inst.toString();
-        if (o instanceof java.time.OffsetDateTime odt) return odt.toInstant().toString();
-        if (o instanceof java.time.ZonedDateTime zdt) return zdt.toInstant().toString();
-        if (o instanceof java.util.Date d) return d.toInstant().toString();
+        if (o instanceof java.sql.Timestamp ts) return ts.toInstant();
+        if (o instanceof java.time.Instant inst) return inst;
+        if (o instanceof java.time.OffsetDateTime odt) return odt.toInstant();
+        if (o instanceof java.time.ZonedDateTime zdt) return zdt.toInstant();
+        if (o instanceof java.util.Date d) return d.toInstant();
         String s = String.valueOf(o).trim();
         if (s.isEmpty()) return null;
-        if (s.endsWith("Z") || s.matches(".*[+-]\\d{2}:?\\d{2}$")) return s.replace(' ', 'T');
-        return s.replace(' ', 'T') + "Z";
+        String normalized = s.replace(' ', 'T');
+        try {
+            if (normalized.endsWith("Z")) {
+                return java.time.Instant.parse(normalized);
+            }
+            if (normalized.matches(".*[+-]\\d{2}:?\\d{2}$")) {
+                return java.time.OffsetDateTime.parse(normalized).toInstant();
+            }
+            if (normalized.length() == 10) {
+                return java.time.LocalDate.parse(normalized).atStartOfDay(java.time.ZoneOffset.UTC).toInstant();
+            }
+            return java.time.LocalDateTime.parse(normalized).toInstant(java.time.ZoneOffset.UTC);
+        } catch (Exception ex) {
+            throw TianquanBizException.badRequest("时间格式无效: " + s);
+        }
     }
 }

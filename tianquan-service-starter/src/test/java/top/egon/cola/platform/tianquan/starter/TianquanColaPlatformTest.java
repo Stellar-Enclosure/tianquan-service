@@ -400,4 +400,204 @@ class TianquanColaPlatformTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldManageAppSubscriptionValidityDynamicallyInterceptPreserveGrantsOnExpiryAndPruneOnCancel() throws Exception {
+        String superToken = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "Validity Test");
+
+        // 1. Create a dedicated tenant with tianquan (long-term) + tianshu (active) + yaoguang (pending future)
+        java.time.Instant now = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        String pastFrom = now.minusSeconds(7200).toString();
+        String pastTo = now.minusSeconds(3600).toString();
+        String futureFrom = now.plusSeconds(86400).toString();
+        String futureTo = now.plusSeconds(86400 * 365L).toString();
+
+        java.util.Map<String, Object> createPayload = new java.util.LinkedHashMap<>();
+        createPayload.put("code", "chronos");
+        createPayload.put("name", "时效验证企业");
+        createPayload.put("subdomain", "chronos");
+        createPayload.put("status", "ACTIVE");
+        createPayload.put("appSubscriptions", List.of(
+                createSubMap("tianquan", pastFrom, null),
+                createSubMap("tianshu", pastFrom, futureTo),
+                createSubMap("yaoguang", futureFrom, null)
+        ));
+        createPayload.put("newAdmin", Map.of(
+                "username", "chronos-admin",
+                "realName", "时效企业管理员",
+                "password", "Chronos@2026"
+        ));
+
+        MvcResult createRes = mockMvc.perform(post("/api/v1/tianquan/tenants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(createPayload)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.appSubscriptions.length()").value(3))
+                .andReturn();
+        Map<String, Object> createdRoot = mapper.readValue(createRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        Map<String, Object> createdTenant = (Map<String, Object>) createdRoot.get("data");
+        long chronosId = ((Number) createdTenant.get("id")).longValue();
+
+        // Effective apps only contain ACTIVE ones (tianquan, tianshu), NOT PENDING yaoguang; configuredApps has all 3
+        assertThat((List<String>) createdTenant.get("subscribedApps")).containsExactly("tianquan", "tianshu");
+        assertThat((List<String>) createdTenant.get("configuredApps")).containsExactly("tianquan", "tianshu", "yaoguang");
+        List<Map<String, Object>> initialSubs = (List<Map<String, Object>>) createdTenant.get("appSubscriptions");
+        Map<String, Object> yaoguangSub = initialSubs.stream().filter(s -> "yaoguang".equals(s.get("appCode"))).findFirst().orElseThrow();
+        assertThat(yaoguangSub.get("validityStatus")).isEqualTo("PENDING");
+        assertThat(yaoguangSub.get("updatedAt")).isNotNull();
+
+        // Validation: effectiveTo <= effectiveFrom -> 400; missing tianquan -> 400
+        mockMvc.perform(put("/api/v1/tianquan/tenants/" + chronosId + "/apps")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("appSubscriptions", List.of(
+                                createSubMap("tianquan", futureFrom, pastFrom)
+                        )))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/v1/tianquan/tenants/" + chronosId + "/apps")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("appSubscriptions", List.of(
+                                createSubMap("tianshu", pastFrom, futureTo)
+                        )))))
+                .andExpect(status().isBadRequest());
+
+        // 2. Tenant admin logs in -> sees tianquan & tianshu (not pending yaoguang), creates a custom role granting a tianshu page
+        String adminToken = loginAndGetToken("chronos", "chronos-admin", "Chronos@2026", "BROWSER", "Chronos Browser");
+        MvcResult meRes1 = mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        Map<String, Object> meData1 = (Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                meRes1.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        assertThat((List<String>) meData1.get("subscribedApps")).containsExactly("tianquan", "tianshu");
+
+        MvcResult catRes = mockMvc.perform(get("/api/v1/tianquan/catalog/apps")
+                        .param("onlySubscribed", "true")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        List<Map<String, Object>> catApps = (List<Map<String, Object>>) mapper.<Map<String, Object>>readValue(
+                catRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        assertThat(catApps.stream().map(a -> String.valueOf(a.get("appCode"))).toList()).containsExactly("tianquan", "tianshu");
+        List<Map<String, Object>> tianshuMenus = (List<Map<String, Object>>) catApps.stream()
+                .filter(a -> "tianshu".equals(a.get("appCode"))).findFirst().orElseThrow().get("menus");
+        long tianshuMenuId = ((Number) tianshuMenus.getFirst().get("id")).longValue();
+
+        MvcResult roleRes = mockMvc.perform(post("/api/v1/tianquan/roles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "code", "CHRONOS_TS_CUSTOM",
+                                "name", "时效天枢运维角色",
+                                "appCode", "tianshu"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        long customRoleId = ((Number) ((Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                roleRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data")).get("id")).longValue();
+
+        mockMvc.perform(put("/api/v1/tianquan/roles/" + customRoleId + "/grants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "pages", Map.of(String.valueOf(tianshuMenuId), Map.of("scope", "ALL", "targets", List.of())),
+                                "actions", Map.of(),
+                                "fields", Map.of()
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pageCount").value(1));
+
+        // 3. Expire tianshu (effectiveTo in the past) WITHOUT removing it -> dynamically hidden, grants preserved!
+        mockMvc.perform(put("/api/v1/tianquan/tenants/" + chronosId + "/apps")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("appSubscriptions", List.of(
+                                createSubMap("tianquan", pastFrom, null),
+                                createSubMap("tianshu", pastFrom, pastTo),
+                                createSubMap("yaoguang", futureFrom, null)
+                        )))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.subscribedApps.length()").value(1))
+                .andExpect(jsonPath("$.data.subscribedApps[0]").value("tianquan"))
+                .andExpect(jsonPath("$.data.cascadedRoles.length()").value(0));
+
+        // Tenant admin no longer sees tianshu in me/permissions or roles
+        MvcResult meRes2 = mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        Map<String, Object> meData2 = (Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                meRes2.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        assertThat((List<String>) meData2.get("subscribedApps")).containsExactly("tianquan");
+
+        // 4. Renew tianshu to long-term (effectiveTo = null) -> tianshu and custom role's grant immediately resume!
+        mockMvc.perform(put("/api/v1/tianquan/tenants/" + chronosId + "/apps")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("appSubscriptions", List.of(
+                                createSubMap("tianquan", pastFrom, null),
+                                createSubMap("tianshu", pastFrom, null)
+                        )))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.subscribedApps.length()").value(2));
+
+        mockMvc.perform(get("/api/v1/tianquan/roles/" + customRoleId + "/grants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pages['" + tianshuMenuId + "'].scope").value("ALL"));
+
+        // 5. Explicitly cancel/uncheck tianshu -> cascadePruneTenant prunes custom role's tianshu grant!
+        mockMvc.perform(put("/api/v1/tianquan/tenants/" + chronosId + "/apps")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("appSubscriptions", List.of(
+                                createSubMap("tianquan", pastFrom, null)
+                        )))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.cascadedRoles[0]").value("时效天枢运维角色"));
+
+        mockMvc.perform(get("/api/v1/tianquan/roles/" + customRoleId + "/grants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pages").isEmpty());
+
+        // 6. Base app tianquan itself follows validity table: if expired, tenant user access/login returns 403
+        mockMvc.perform(put("/api/v1/tianquan/tenants/" + chronosId + "/apps")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("appSubscriptions", List.of(
+                                createSubMap("tianquan", pastFrom, pastTo)
+                        )))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/tianquan/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "tenantCode", "chronos",
+                                "username", "chronos-admin",
+                                "password", "Chronos@2026"
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // Cleanup chronos tenant
+        mockMvc.perform(delete("/api/v1/tianquan/tenants/" + chronosId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk());
+    }
+
+    private Map<String, Object> createSubMap(String appCode, String effectiveFrom, String effectiveTo) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("appCode", appCode);
+        m.put("effectiveFrom", effectiveFrom);
+        m.put("effectiveTo", effectiveTo);
+        return m;
+    }
 }

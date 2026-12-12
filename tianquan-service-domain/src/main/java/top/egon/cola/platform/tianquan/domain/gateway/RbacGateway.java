@@ -8,6 +8,7 @@ import java.util.Set;
 
 public interface RbacGateway {
     Set<String> subscribedApps(long tenantId);
+    Set<String> configuredSubscribedApps(long tenantId);
 
     List<Map<String, Object>> listRoleGroups(ActorContext actor);
     Map<String, Object> createRoleGroup(ActorContext actor, Map<String, Object> body);

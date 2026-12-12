@@ -36,7 +36,8 @@ public final class RolePolicy {
         }
         if (roleTenantId == -1L || platformAdmin) return false;
         if (roleTenantId == 0L) return subscribedApps.contains(appCode);
-        return roleTenantId == actor.tenantId();
+        return roleTenantId == actor.tenantId()
+                && (appCode == null || appCode.isBlank() || subscribedApps.contains(appCode));
     }
 
     public static Set<Long> collectAncestors(long roleId, Map<Long, List<Long>> parentsByRole) {

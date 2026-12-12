@@ -105,6 +105,11 @@ public class JdbcAuthGateway implements AuthGateway {
         if (!expected.equals(password)) throw TianquanBizException.unauthorized("账号或密码错误");
 
         long userId = ((Number) user.get("id")).longValue();
+        boolean isSuper = isSuperAdminUser(userId);
+        List<String> effectiveApps = loadEffectiveSubscribedApps(tenantId);
+        if (!isSuper && !effectiveApps.contains("tianquan")) {
+            throw TianquanBizException.forbidden("当前租户基础应用（天权）不在有效期内（尚未生效或已过期），请联系平台管理员");
+        }
         List<Map<String, Object>> staffs = jdbc.queryForList(
                 "SELECT id, org_id FROM tq_staff WHERE deleted = FALSE AND status = 'ACTIVE' AND tenant_id = ? AND user_id = ? ORDER BY id LIMIT 1",
                 tenantId, userId);
@@ -168,20 +173,18 @@ public class JdbcAuthGateway implements AuthGateway {
         long tenantId = ((Number) s.get("tenant_id")).longValue();
         String tenantCode = str(s.get("tenant_code"));
 
-        Integer superCnt = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM tq_staff st JOIN tq_staff_role sr ON sr.staff_id = st.id "
-                        + "JOIN tq_role r ON r.id = sr.role_id "
-                        + "WHERE st.user_id = ? AND st.deleted = FALSE AND r.deleted = FALSE AND (r.tenant_id = -1 OR r.code = 'SYSTEM_SUPER_ADMIN')",
-                Integer.class, userId);
-        boolean isSuper = superCnt != null && superCnt > 0;
+        boolean isSuper = isSuperAdminUser(userId);
 
         return new ActorContext(tenantId, tenantCode, isSuper, userId, toLong(s.get("staff_id")), toLong(s.get("org_id")), str(s.get("username")));
     }
 
     @Override
     public MePermissionsView loadMePermissions(ActorContext actor) {
-        List<Map<String, Object>> tenants = jdbc.queryForList("SELECT subscribed_apps FROM tq_tenant WHERE id = ?", actor.tenantId());
-        List<String> subscribedApps = tenants.isEmpty() ? List.of("tianquan") : json.parseStringList(tenants.getFirst().get("subscribed_apps"));
+        List<String> subscribedApps = loadEffectiveSubscribedApps(actor.tenantId());
+        if (!actor.superAdmin() && !subscribedApps.contains("tianquan")) {
+            throw TianquanBizException.forbidden("当前租户基础应用（天权）不在有效期内（尚未生效或已过期），请联系平台管理员");
+        }
+        Set<String> effectiveAppSet = new LinkedHashSet<>(subscribedApps);
         List<Map<String, Object>> subscribedAppCatalog = loadSubscribedAppCatalog(subscribedApps);
 
         String realName = actor.username();
@@ -242,8 +245,10 @@ public class JdbcAuthGateway implements AuthGateway {
         }
 
         List<String> actionCodes = new ArrayList<>();
-        for (Map<String, Object> a : jdbc.queryForList("SELECT id, code FROM tq_resource_action WHERE deleted = FALSE")) {
-            if (actor.superAdmin() || grantedActionIds.contains(((Number) a.get("id")).longValue())) {
+        for (Map<String, Object> a : jdbc.queryForList(
+                "SELECT a.id, a.code, m.app_code FROM tq_resource_action a JOIN tq_resource_menu m ON m.id = a.menu_id WHERE a.deleted = FALSE AND m.deleted = FALSE")) {
+            long aid = ((Number) a.get("id")).longValue();
+            if (actor.superAdmin() || (effectiveAppSet.contains(str(a.get("app_code"))) && grantedActionIds.contains(aid))) {
                 actionCodes.add(str(a.get("code")));
             }
         }
@@ -257,8 +262,7 @@ public class JdbcAuthGateway implements AuthGateway {
     public Map<String, Object> loadDashboardOverview(ActorContext actor, String timeZone) {
         long tid = actor.tenantId();
         java.time.ZoneId zone = resolveZoneId(timeZone);
-        List<Map<String, Object>> tenants = jdbc.queryForList("SELECT subscribed_apps FROM tq_tenant WHERE id = ?", tid);
-        List<String> subscribedApps = tenants.isEmpty() ? List.of("tianquan") : json.parseStringList(tenants.getFirst().get("subscribed_apps"));
+        List<String> subscribedApps = loadEffectiveSubscribedApps(tid);
         List<Map<String, Object>> appCatalog = loadSubscribedAppCatalog(subscribedApps);
 
         int orgCount = count("SELECT COUNT(*) FROM tq_org WHERE deleted = FALSE AND tenant_id = ?", tid);
@@ -327,6 +331,26 @@ public class JdbcAuthGateway implements AuthGateway {
         out.put("orgStaffStats", orgStaffStats);
         out.put("subscribedAppCatalog", appCatalog);
         return out;
+    }
+
+    private boolean isSuperAdminUser(long userId) {
+        Integer superCnt = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM tq_staff st JOIN tq_staff_role sr ON sr.staff_id = st.id "
+                        + "JOIN tq_role r ON r.id = sr.role_id "
+                        + "WHERE st.user_id = ? AND st.deleted = FALSE AND r.deleted = FALSE AND (r.tenant_id = -1 OR r.code = 'SYSTEM_SUPER_ADMIN')",
+                Integer.class, userId);
+        return superCnt != null && superCnt > 0;
+    }
+
+    private List<String> loadEffectiveSubscribedApps(long tenantId) {
+        return jdbc.queryForList(
+                "SELECT s.app_code FROM tq_tenant_app_subscription s "
+                        + "LEFT JOIN tq_app a ON a.app_code = s.app_code "
+                        + "WHERE s.tenant_id = ? "
+                        + "AND s.effective_from <= CURRENT_TIMESTAMP "
+                        + "AND (s.effective_to IS NULL OR s.effective_to >= CURRENT_TIMESTAMP) "
+                        + "ORDER BY COALESCE(a.sort_order, 999), s.app_code",
+                String.class, tenantId);
     }
 
     private List<Map<String, Object>> loadSubscribedAppCatalog(List<String> subscribedApps) {

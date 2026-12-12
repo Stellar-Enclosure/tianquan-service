@@ -39,6 +39,28 @@ public class JdbcRbacGateway implements RbacGateway {
 
     @Override
     public Set<String> subscribedApps(long tenantId) {
+        List<String> codes = jdbc.queryForList(
+                "SELECT s.app_code FROM tq_tenant_app_subscription s "
+                        + "LEFT JOIN tq_app a ON a.app_code = s.app_code "
+                        + "WHERE s.tenant_id = ? "
+                        + "AND s.effective_from <= CURRENT_TIMESTAMP "
+                        + "AND (s.effective_to IS NULL OR s.effective_to >= CURRENT_TIMESTAMP) "
+                        + "ORDER BY COALESCE(a.sort_order, 999), s.app_code",
+                String.class, tenantId);
+        return new LinkedHashSet<>(codes);
+    }
+
+    @Override
+    public Set<String> configuredSubscribedApps(long tenantId) {
+        List<String> codes = jdbc.queryForList(
+                "SELECT s.app_code FROM tq_tenant_app_subscription s "
+                        + "LEFT JOIN tq_app a ON a.app_code = s.app_code "
+                        + "WHERE s.tenant_id = ? "
+                        + "ORDER BY COALESCE(a.sort_order, 999), s.app_code",
+                String.class, tenantId);
+        if (!codes.isEmpty()) {
+            return new LinkedHashSet<>(codes);
+        }
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT subscribed_apps FROM tq_tenant WHERE deleted = FALSE AND id = ?", tenantId);
         if (rows.isEmpty()) return Set.of("tianquan");
@@ -235,7 +257,7 @@ public class JdbcRbacGateway implements RbacGateway {
         res.put("inheritedPages", inhPages);
         res.put("inheritedActions", inhActions);
         res.put("inheritedFields", inhFields);
-        res.put("ceiling", tid > 0 ? computeTenantCeiling(tid) : null);
+        res.put("ceiling", tid > 0 ? computeTenantCeiling(subscribedApps(tid)) : null);
         return res;
     }
 
@@ -373,7 +395,7 @@ public class JdbcRbacGateway implements RbacGateway {
     @Override
     @SuppressWarnings("unchecked")
     public List<String> cascadePruneTenant(long tenantId) {
-        Map<String, Object> ceiling = computeTenantCeiling(tenantId);
+        Map<String, Object> ceiling = computeTenantCeiling(configuredSubscribedApps(tenantId));
         Set<Long> allowedMenus = (Set<Long>) ceiling.get("menuIds");
         Set<Long> allowedActions = (Set<Long>) ceiling.get("actionIds");
         Map<Long, String> maxFields = (Map<Long, String>) ceiling.get("fields");
@@ -565,8 +587,7 @@ public class JdbcRbacGateway implements RbacGateway {
         opLog.record(actor, "IAM_CATALOG", "tianquan", "CATALOG_FIELD_DELETE", "SUCCESS", Map.of("fieldId", fieldId));
     }
 
-    private Map<String, Object> computeTenantCeiling(long tenantId) {
-        Set<String> subApps = subscribedApps(tenantId);
+    private Map<String, Object> computeTenantCeiling(Set<String> subApps) {
         Set<Long> menuIds = new LinkedHashSet<>();
         Set<Long> actionIds = new LinkedHashSet<>();
         Map<Long, String> fields = new LinkedHashMap<>();
