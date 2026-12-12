@@ -7,6 +7,7 @@ import top.egon.cola.platform.tianquan.domain.directory.DirectoryPolicy;
 import top.egon.cola.platform.tianquan.domain.gateway.DirectoryGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.RbacGateway;
+import top.egon.cola.platform.tianquan.domain.gateway.TenantBootstrapPublisher;
 import top.egon.cola.platform.tianquan.domain.gateway.TenantGatewayRouteGateway;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
 import top.egon.cola.platform.tianquan.infrastructure.json.TianquanJsonSupport;
@@ -24,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 import static top.egon.cola.platform.tianquan.infrastructure.gateway.JdbcSupport.*;
 
@@ -37,13 +39,22 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     private final RbacGateway rbac;
     private final OperationLogGateway opLog;
     private final TenantGatewayRouteGateway routeGateway;
+    private final TenantBootstrapPublisher bootstrapPublisher;
 
-    public JdbcDirectoryGateway(JdbcTemplate jdbc, TianquanJsonSupport json, RbacGateway rbac, OperationLogGateway opLog, TenantGatewayRouteGateway routeGateway) {
+    public JdbcDirectoryGateway(
+            JdbcTemplate jdbc,
+            TianquanJsonSupport json,
+            RbacGateway rbac,
+            OperationLogGateway opLog,
+            TenantGatewayRouteGateway routeGateway,
+            TenantBootstrapPublisher bootstrapPublisher
+    ) {
         this.jdbc = jdbc;
         this.json = json;
         this.rbac = rbac;
         this.opLog = opLog;
         this.routeGateway = routeGateway;
+        this.bootstrapPublisher = bootstrapPublisher;
     }
 
     @Override
@@ -54,6 +65,8 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         meta.put("namespace", routeGateway.namespace());
         meta.put("gatewayName", routeGateway.gatewayName());
         meta.put("baseDomain", routeGateway.baseDomain());
+        meta.put("rabbitmqEnabled", bootstrapPublisher.isEnabled());
+        meta.put("bootstrapExchange", bootstrapPublisher.exchangeName());
         return meta;
     }
 
@@ -62,12 +75,18 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         actor.requireSuperAdmin();
         Map<Long, List<Map<String, Object>>> adminsByTenant = loadAllTenantAdminsMap();
         Map<Long, List<Map<String, Object>>> subsByTenant = loadTenantSubscriptionsMap(null);
+        Map<Long, Map<String, Object>> latestBootstrapByTenant = loadLatestBootstrapMap(null);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
                 "SELECT id, code, name, subdomain, domain, subscribed_apps, contact_name, contact_phone, status, route_sync_status, route_sync_message, route_synced_at, note FROM tq_tenant WHERE deleted = FALSE ORDER BY id")) {
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("status"), status)) continue;
             long tid = ((Number) r.get("id")).longValue();
-            out.add(toTenantMap(r, adminsByTenant.getOrDefault(tid, List.of()), subsByTenant.getOrDefault(tid, List.of())));
+            out.add(toTenantMap(
+                    r,
+                    adminsByTenant.getOrDefault(tid, List.of()),
+                    subsByTenant.getOrDefault(tid, List.of()),
+                    latestBootstrapByTenant.get(tid)
+            ));
         }
         return out;
     }
@@ -292,6 +311,143 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
             }
             opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_BIND_ADMINS", "SUCCESS", summary);
         }
+
+        // Automatically broadcast tenant data-initialization event when tenant admin(s) are bound
+        if (!validatedUsers.isEmpty()) {
+            publishAndRecordTenantBootstrap(actor, tenantId, "BIND_ADMIN");
+        }
+    }
+
+    @Override
+    public Map<String, Object> triggerTenantBootstrap(ActorContext actor, long id) {
+        actor.requireSuperAdmin();
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id FROM tq_tenant WHERE id = ? AND deleted = FALSE", id);
+        if (rows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
+        publishAndRecordTenantBootstrap(actor, id, "MANUAL_RETRY");
+        return loadTenantById(id);
+    }
+
+    @Override
+    public List<Map<String, Object>> listTenantBootstrapEvents(ActorContext actor, long id) {
+        actor.requireSuperAdmin();
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, event_id, tenant_id, tenant_code, tenant_name, trigger_source, exchange_name, "
+                        + "subscribed_apps, admin_users, payload, publish_status, publish_message, published_at, create_time "
+                        + "FROM tq_tenant_bootstrap_event WHERE tenant_id = ? ORDER BY id DESC LIMIT 30",
+                id);
+        List<Map<String, Object>> out = new ArrayList<>(rows.size());
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", r.get("id"));
+            item.put("eventId", str(r.get("event_id")));
+            item.put("tenantId", r.get("tenant_id"));
+            item.put("tenantCode", str(r.get("tenant_code")));
+            item.put("tenantName", str(r.get("tenant_name")));
+            item.put("triggerSource", str(r.get("trigger_source")));
+            item.put("exchangeName", str(r.get("exchange_name")));
+            item.put("subscribedApps", json.parseStringList(r.get("subscribed_apps")));
+            item.put("adminUsers", json.parseMapList(r.get("admin_users")));
+            item.put("payload", json.parseMap(json.extractRawJson(r.get("payload"), "{}")));
+            item.put("publishStatus", str(r.get("publish_status")));
+            item.put("publishMessage", str(r.get("publish_message")));
+            item.put("publishedAt", isoUtc(r.get("published_at")));
+            item.put("createdAt", isoUtc(r.get("create_time")));
+            out.add(item);
+        }
+        return out;
+    }
+
+    private void publishAndRecordTenantBootstrap(ActorContext actor, long tenantId, String triggerSource) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, code, name, subdomain, domain, status FROM tq_tenant WHERE id = ? AND deleted = FALSE",
+                tenantId);
+        if (rows.isEmpty()) return;
+        Map<String, Object> t = rows.getFirst();
+        String tenantCode = str(t.get("code"));
+        String tenantName = str(t.get("name"));
+
+        List<Map<String, Object>> subs = loadTenantSubscriptionsMap(tenantId).getOrDefault(tenantId, List.of());
+        List<String> effectiveApps = extractEffectiveApps(subs);
+        List<Map<String, Object>> admins = loadAllTenantAdminsMap().getOrDefault(tenantId, List.of());
+
+        String eventId = "tboot-" + UUID.randomUUID().toString().replace("-", "");
+        Instant now = Instant.now();
+
+        Map<String, Object> tenantInfo = new LinkedHashMap<>();
+        tenantInfo.put("tenantId", tenantId);
+        tenantInfo.put("tenantCode", tenantCode);
+        tenantInfo.put("tenantName", tenantName);
+        tenantInfo.put("subdomain", str(t.get("subdomain")));
+        tenantInfo.put("domain", str(t.get("domain")));
+        tenantInfo.put("status", str(t.get("status")));
+
+        Map<String, Object> operatorInfo = new LinkedHashMap<>();
+        operatorInfo.put("userId", actor.userId());
+        operatorInfo.put("username", actor.username());
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("eventId", eventId);
+        payload.put("eventType", "stellar.tenant.bootstrap.requested.v1");
+        payload.put("occurredAt", now.toString());
+        payload.put("triggerSource", triggerSource);
+        payload.put("tenant", tenantInfo);
+        payload.put("subscribedApps", effectiveApps);
+        payload.put("appSubscriptions", subs);
+        payload.put("adminUsers", admins);
+        payload.put("operator", operatorInfo);
+
+        TenantBootstrapPublisher.PublishReceipt receipt = bootstrapPublisher.publish(eventId, payload);
+        Timestamp publishedTs = ("PUBLISHED".equals(receipt.status()) || "SKIPPED".equals(receipt.status()))
+                ? Timestamp.from(Instant.now())
+                : null;
+
+        insertReturningId(jdbc,
+                "INSERT INTO tq_tenant_bootstrap_event (event_id, tenant_id, tenant_code, tenant_name, trigger_source, exchange_name, subscribed_apps, admin_users, payload, publish_status, publish_message, published_at, create_user) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                eventId, tenantId, tenantCode, tenantName, triggerSource, receipt.exchangeName(),
+                json.toJson(effectiveApps, "[]"),
+                json.toJson(admins, "[]"),
+                json.toJson(payload, "{}"),
+                receipt.status(),
+                receipt.message(),
+                publishedTs,
+                actor.userId());
+
+        opLog.record(
+                actor,
+                "IAM_TENANT",
+                "tianquan",
+                "TENANT_BOOTSTRAP_BROADCAST",
+                "FAILED".equals(receipt.status()) ? "FAIL" : "SUCCESS",
+                Map.of(
+                        "tenantId", tenantId,
+                        "tenantCode", tenantCode,
+                        "eventId", eventId,
+                        "triggerSource", triggerSource,
+                        "exchangeName", receipt.exchangeName(),
+                        "publishStatus", receipt.status(),
+                        "publishMessage", receipt.message()
+                )
+        );
+    }
+
+    private Map<Long, Map<String, Object>> loadLatestBootstrapMap(Long onlyTenantId) {
+        Map<Long, Map<String, Object>> out = new LinkedHashMap<>();
+        String sql = "SELECT id, event_id, tenant_id, trigger_source, exchange_name, publish_status, publish_message, published_at, create_time "
+                + "FROM tq_tenant_bootstrap_event "
+                + (onlyTenantId != null ? "WHERE tenant_id = ? " : "")
+                + "ORDER BY id DESC";
+        List<Map<String, Object>> rows = onlyTenantId != null
+                ? jdbc.queryForList(sql, onlyTenantId)
+                : jdbc.queryForList(sql);
+        for (Map<String, Object> r : rows) {
+            long tid = ((Number) r.get("tenant_id")).longValue();
+            if (!out.containsKey(tid)) {
+                out.put(tid, r);
+            }
+        }
+        return out;
     }
 
     private long resolveTenantAdminRoleId() {
@@ -606,10 +762,16 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         if (rows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
         List<Map<String, Object>> admins = loadAllTenantAdminsMap().getOrDefault(id, List.of());
         List<Map<String, Object>> subs = loadTenantSubscriptionsMap(id).getOrDefault(id, List.of());
-        return toTenantMap(rows.getFirst(), admins, subs);
+        Map<String, Object> latestBoot = loadLatestBootstrapMap(id).get(id);
+        return toTenantMap(rows.getFirst(), admins, subs, latestBoot);
     }
 
-    private Map<String, Object> toTenantMap(Map<String, Object> r, List<Map<String, Object>> adminUsers, List<Map<String, Object>> appSubscriptions) {
+    private Map<String, Object> toTenantMap(
+            Map<String, Object> r,
+            List<Map<String, Object>> adminUsers,
+            List<Map<String, Object>> appSubscriptions,
+            Map<String, Object> latestBootstrap
+    ) {
         List<Map<String, Object>> subs = appSubscriptions == null ? List.of() : appSubscriptions;
         List<String> effectiveApps = extractEffectiveApps(subs);
         List<String> configuredApps = subs.stream().map(s -> str(s.get("appCode"))).toList();
@@ -630,6 +792,12 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         m.put("routeSyncStatus", r.get("route_sync_status"));
         m.put("routeSyncMessage", r.get("route_sync_message"));
         m.put("routeSyncedAt", isoUtc(r.get("route_synced_at")));
+        m.put("bootstrapStatus", latestBootstrap == null ? "NOT_TRIGGERED" : str(latestBootstrap.get("publish_status")));
+        m.put("bootstrapEventId", latestBootstrap == null ? null : str(latestBootstrap.get("event_id")));
+        m.put("bootstrapTriggerSource", latestBootstrap == null ? null : str(latestBootstrap.get("trigger_source")));
+        m.put("bootstrapExchange", latestBootstrap == null ? bootstrapPublisher.exchangeName() : str(latestBootstrap.get("exchange_name")));
+        m.put("bootstrapMessage", latestBootstrap == null ? "尚未触发租户数据初始化广播" : str(latestBootstrap.get("publish_message")));
+        m.put("bootstrapAt", latestBootstrap == null ? null : isoUtc(latestBootstrap.get("published_at") != null ? latestBootstrap.get("published_at") : latestBootstrap.get("create_time")));
         m.put("note", r.get("note"));
         return m;
     }

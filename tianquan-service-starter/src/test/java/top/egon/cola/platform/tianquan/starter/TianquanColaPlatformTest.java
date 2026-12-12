@@ -600,4 +600,143 @@ class TianquanColaPlatformTest {
         m.put("effectiveTo", effectiveTo);
         return m;
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBroadcastTenantBootstrapIsolateAnnouncementsRestructureMenusAndPersistWorkspacePrefs() throws Exception {
+        String superToken = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "V4 Feature Test");
+        String t1Token = loginAndGetToken("test1", "tenant-admin", "Tenant@2026", "BROWSER", "T1 Feature Test");
+
+        // 1. Verify restructured menu groups in me/permissions: 组织与用户 / 授权 / 身份与安全(含操作日志) / 企业公告
+        MvcResult meRes = mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andReturn();
+        Map<String, Object> meData = (Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                meRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        List<Map<String, Object>> menus = (List<Map<String, Object>>) meData.get("menus");
+        List<String> groups = menus.stream().map(m -> String.valueOf(m.get("group"))).distinct().toList();
+        assertThat(groups).containsExactly("组织与用户", "授权", "身份与安全", "企业公告");
+        assertThat(groups).doesNotContain("目录", "日志");
+        Map<String, Object> opLogMenu = menus.stream().filter(m -> "/iam/operation-logs".equals(m.get("route"))).findFirst().orElseThrow();
+        assertThat(opLogMenu.get("group")).isEqualTo("身份与安全");
+
+        // 2. Binding tenant admin auto-triggers BIND_ADMIN bootstrap event, and POST /bootstrap triggers MANUAL_RETRY
+        MvcResult createRes = mockMvc.perform(post("/api/v1/tianquan/tenants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "code", "spark",
+                                "name", "星火科技",
+                                "subdomain", "spark",
+                                "subscribedApps", List.of("tianquan", "tianshu"),
+                                "adminUserIds", List.of(1002L),
+                                "status", "ACTIVE"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bootstrapTriggerSource").value("BIND_ADMIN"))
+                .andExpect(jsonPath("$.data.bootstrapEventId").isNotEmpty())
+                .andExpect(jsonPath("$.data.bootstrapExchange").value("stellar.tenant.bootstrap.fanout"))
+                .andReturn();
+        long sparkId = ((Number) ((Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                createRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data")).get("id")).longValue();
+
+        mockMvc.perform(post("/api/v1/tianquan/tenants/" + sparkId + "/bootstrap")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bootstrapTriggerSource").value("MANUAL_RETRY"));
+
+        mockMvc.perform(get("/api/v1/tianquan/tenants/" + sparkId + "/bootstrap-events")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2));
+
+        // 3. Enterprise announcements strictly isolated per tenant (no cross-tenant leakage between control and test1)
+        MvcResult annRes = mockMvc.perform(post("/api/v1/tianquan/announcements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "title", "test1 年度财务结算通知",
+                                "category", "NOTICE",
+                                "priority", "IMPORTANT",
+                                "pinned", true,
+                                "content", "请各部门于本月底前完成报销单据归档。",
+                                "publishNow", true
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PUBLISHED"))
+                .andReturn();
+        long annId = ((Number) ((Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                annRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data")).get("id")).longValue();
+
+        // Visible in test1 portal feed, NOT in control portal feed
+        mockMvc.perform(get("/api/v1/tianquan/portal/announcements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].title").value("test1 年度财务结算通知"))
+                .andExpect(jsonPath("$.data.canManage").value(true));
+
+        mockMvc.perform(get("/api/v1/tianquan/portal/announcements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(0));
+
+        // Archive removes from portal feed
+        mockMvc.perform(post("/api/v1/tianquan/announcements/" + annId + "/archive")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ARCHIVED"));
+
+        mockMvc.perform(get("/api/v1/tianquan/portal/announcements")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(0));
+
+        // 4. Workspace navigation, favorites (stars) and recents persisted per (tenant + user)
+        mockMvc.perform(post("/api/v1/tianquan/me/favorites")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "pageUrl", "/xingyuan/tianquan/iam/staffs",
+                                "appCode", "tianquan",
+                                "pageCode", "tianquan.page.staffs",
+                                "pageTitle", "职员管理",
+                                "groupLabel", "组织与用户"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+
+        mockMvc.perform(post("/api/v1/tianquan/me/recents")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "pageUrl", "/xingyuan/tianshu/configs",
+                                "appCode", "tianshu",
+                                "pageCode", "tianshu.page.configs",
+                                "pageTitle", "配置项管理",
+                                "groupLabel", "配置管理"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+
+        mockMvc.perform(get("/api/v1/tianquan/me/workspace")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.favorites.length()").value(1))
+                .andExpect(jsonPath("$.data.favorites[0].pageTitle").value("职员管理"))
+                .andExpect(jsonPath("$.data.recents.length()").value(1))
+                .andExpect(jsonPath("$.data.recents[0].pageTitle").value("配置项管理"));
+
+        mockMvc.perform(delete("/api/v1/tianquan/me/favorites")
+                        .param("pageUrl", "/xingyuan/tianquan/iam/staffs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+
+        // Cleanup spark tenant
+        mockMvc.perform(delete("/api/v1/tianquan/tenants/" + sparkId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk());
+    }
 }

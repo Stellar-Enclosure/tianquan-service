@@ -67,6 +67,16 @@ public class TianquanDirectoryController {
         return TianquanApiResponse.ok(service.bindTenantAdmins(actorResolver.requireActor(), id, body));
     }
 
+    @PostMapping("/tenants/{id}/bootstrap")
+    public TianquanApiResponse<Map<String, Object>> triggerTenantBootstrap(@PathVariable long id) {
+        return TianquanApiResponse.ok(service.triggerTenantBootstrap(actorResolver.requireActor(), id));
+    }
+
+    @GetMapping("/tenants/{id}/bootstrap-events")
+    public TianquanApiResponse<List<Map<String, Object>>> listTenantBootstrapEvents(@PathVariable long id) {
+        return TianquanApiResponse.ok(service.listTenantBootstrapEvents(actorResolver.requireActor(), id));
+    }
+
     @PostMapping("/tenants/{id}/sync-routes")
     public TianquanApiResponse<Map<String, Object>> syncTenantRoutes(@PathVariable long id) {
         return TianquanApiResponse.ok(service.syncTenantRoutes(actorResolver.requireActor(), id));

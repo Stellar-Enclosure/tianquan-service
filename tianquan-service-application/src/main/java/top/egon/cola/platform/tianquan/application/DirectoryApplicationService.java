@@ -56,6 +56,16 @@ public class DirectoryApplicationService {
     }
 
     @Transactional
+    public Map<String, Object> triggerTenantBootstrap(ActorContext actor, long id) {
+        return directoryGateway.triggerTenantBootstrap(actor, id);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listTenantBootstrapEvents(ActorContext actor, long id) {
+        return directoryGateway.listTenantBootstrapEvents(actor, id);
+    }
+
+    @Transactional
     public Map<String, Object> syncTenantRoutes(ActorContext actor, long id) {
         return directoryGateway.syncTenantRoutes(actor, id);
     }
