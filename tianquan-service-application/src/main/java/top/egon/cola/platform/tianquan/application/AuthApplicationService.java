@@ -34,12 +34,17 @@ public class AuthApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public ActorContext resolveByToken(String bearerToken, String requestedTenantCode) {
-        return authGateway.resolveByToken(bearerToken, requestedTenantCode);
+    public ActorContext resolveByToken(String bearerToken) {
+        return authGateway.resolveByToken(bearerToken);
     }
 
     @Transactional(readOnly = true)
     public MePermissionsView loadMePermissions(ActorContext actor) {
         return authGateway.loadMePermissions(actor);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> loadDashboardOverview(ActorContext actor) {
+        return authGateway.loadDashboardOverview(actor);
     }
 }

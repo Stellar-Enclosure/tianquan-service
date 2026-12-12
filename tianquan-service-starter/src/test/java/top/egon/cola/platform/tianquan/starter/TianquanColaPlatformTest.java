@@ -102,12 +102,12 @@ class TianquanColaPlatformTest {
 
     @Test
     void shouldEnforceRbac3ButtonScopeAutoShrinkAndRegionToOrgResolution() throws Exception {
-        String token = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "Test Runner");
+        // Login directly on test1 (no cross-tenant switching)
+        String token = loginAndGetToken("test1", "tenant-admin", "Tenant@2026", "BROWSER", "Test Runner");
 
         // Create a real custom role in test1
         MvcResult createRoleRes = mockMvc.perform(post("/api/v1/tianquan/roles")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                        .header("X-Tenant-Code", "test1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(Map.of(
                                 "code", "T1_OPS_CUSTOM",
@@ -125,8 +125,7 @@ class TianquanColaPlatformTest {
         // Fetch catalog to locate menuId + actionId
         MvcResult catRes = mockMvc.perform(get("/api/v1/tianquan/catalog/apps")
                         .param("onlySubscribed", "true")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                        .header("X-Tenant-Code", "test1"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
         Map<String, Object> catRoot = mapper.readValue(catRes.getResponse().getContentAsString(), new TypeReference<>() {});
@@ -151,11 +150,17 @@ class TianquanColaPlatformTest {
         ));
         mockMvc.perform(put("/api/v1/tianquan/roles/" + roleId + "/grants")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                        .header("X-Tenant-Code", "test1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(grantBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.shrunkActions.length()").value(1));
+
+        // Verify real dashboard overview endpoint & ziwei biz catalog
+        mockMvc.perform(get("/api/v1/tianquan/dashboard/overview")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.opLogTrend.length()").value(7))
+                .andExpect(jsonPath("$.data.subscribedAppCatalog[0].bizCode").value("ziwei"));
     }
 
     @Test

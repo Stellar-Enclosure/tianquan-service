@@ -72,7 +72,7 @@ public class TianquanSecurityConfiguration {
             String header = req.getHeader(HttpHeaders.AUTHORIZATION);
             if (header != null && header.startsWith("Bearer ")) {
                 String token = header.substring(7).trim();
-                ActorContext actor = authService.resolveByToken(token, req.getHeader("X-Tenant-Code"));
+                ActorContext actor = authService.resolveByToken(token);
                 if (actor != null) {
                     var authorities = actor.superAdmin()
                             ? List.of(new SimpleGrantedAuthority("ROLE_SUPER_ADMIN"), new SimpleGrantedAuthority("ROLE_USER"))

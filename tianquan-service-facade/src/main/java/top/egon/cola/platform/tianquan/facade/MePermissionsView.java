@@ -12,6 +12,7 @@ public record MePermissionsView(
         String username,
         String realName,
         List<String> subscribedApps,
+        List<Map<String, Object>> subscribedAppCatalog,
         List<String> roleCodes,
         List<String> roleNames,
         List<String> pageCodes,

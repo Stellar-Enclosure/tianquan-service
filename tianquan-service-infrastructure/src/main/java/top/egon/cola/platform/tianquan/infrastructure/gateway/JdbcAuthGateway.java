@@ -131,7 +131,7 @@ public class JdbcAuthGateway implements AuthGateway {
                 strOrDefault(platform, "Web Browser"), strOrDefault(ip, "127.0.0.1"),
                 Timestamp.from(Instant.now().plus(7, ChronoUnit.DAYS)));
 
-        ActorContext actor = resolveByToken(sessionKey, effTenantCode);
+        ActorContext actor = resolveByToken(sessionKey);
         opLog.record(actor, "AUTH_LOGIN", "tianquan", "USER_LOGIN", "SUCCESS",
                 Map.of("sessionKey", sessionKey, "channel", effChannel, "platform", strOrDefault(platform, "Web Browser")));
 
@@ -151,7 +151,7 @@ public class JdbcAuthGateway implements AuthGateway {
     }
 
     @Override
-    public ActorContext resolveByToken(String bearerToken, String requestedTenantCode) {
+    public ActorContext resolveByToken(String bearerToken) {
         if (bearerToken == null || bearerToken.isBlank()) {
             return null;
         }
@@ -175,14 +175,6 @@ public class JdbcAuthGateway implements AuthGateway {
                 Integer.class, userId);
         boolean isSuper = superCnt != null && superCnt > 0;
 
-        if (isSuper && requestedTenantCode != null && !requestedTenantCode.isBlank()) {
-            List<Map<String, Object>> target = jdbc.queryForList(
-                    "SELECT id, code FROM tq_tenant WHERE deleted = FALSE AND code = ?", requestedTenantCode.trim());
-            if (!target.isEmpty()) {
-                tenantId = ((Number) target.getFirst().get("id")).longValue();
-                tenantCode = str(target.getFirst().get("code"));
-            }
-        }
         return new ActorContext(tenantId, tenantCode, isSuper, userId, toLong(s.get("staff_id")), toLong(s.get("org_id")), str(s.get("username")));
     }
 
@@ -190,6 +182,7 @@ public class JdbcAuthGateway implements AuthGateway {
     public MePermissionsView loadMePermissions(ActorContext actor) {
         List<Map<String, Object>> tenants = jdbc.queryForList("SELECT subscribed_apps FROM tq_tenant WHERE id = ?", actor.tenantId());
         List<String> subscribedApps = tenants.isEmpty() ? List.of("tianquan") : json.parseStringList(tenants.getFirst().get("subscribed_apps"));
+        List<Map<String, Object>> subscribedAppCatalog = loadSubscribedAppCatalog(subscribedApps);
 
         String realName = actor.username();
         if (actor.userId() != null) {
@@ -249,7 +242,101 @@ public class JdbcAuthGateway implements AuthGateway {
         }
 
         return new MePermissionsView(actor.tenantId(), actor.tenantCode(), actor.superAdmin(),
-                actor.userId(), actor.staffId(), actor.username(), realName, subscribedApps, roleCodes, roleNames, pageCodes, actionCodes, menus);
+                actor.userId(), actor.staffId(), actor.username(), realName, subscribedApps, subscribedAppCatalog,
+                roleCodes, roleNames, pageCodes, actionCodes, menus);
+    }
+
+    @Override
+    public Map<String, Object> loadDashboardOverview(ActorContext actor) {
+        long tid = actor.tenantId();
+        List<Map<String, Object>> tenants = jdbc.queryForList("SELECT subscribed_apps FROM tq_tenant WHERE id = ?", tid);
+        List<String> subscribedApps = tenants.isEmpty() ? List.of("tianquan") : json.parseStringList(tenants.getFirst().get("subscribed_apps"));
+        List<Map<String, Object>> appCatalog = loadSubscribedAppCatalog(subscribedApps);
+
+        int orgCount = count("SELECT COUNT(*) FROM tq_org WHERE deleted = FALSE AND tenant_id = ?", tid);
+        int deptCount = count("SELECT COUNT(*) FROM tq_dept WHERE deleted = FALSE AND tenant_id = ?", tid);
+        int positionCount = count("SELECT COUNT(*) FROM tq_position WHERE deleted = FALSE AND tenant_id = ?", tid);
+        int staffCount = count("SELECT COUNT(*) FROM tq_staff WHERE deleted = FALSE AND tenant_id = ?", tid);
+        int userCount = actor.superAdmin()
+                ? count("SELECT COUNT(*) FROM tq_user WHERE deleted = FALSE")
+                : count("SELECT COUNT(DISTINCT user_id) FROM tq_staff WHERE deleted = FALSE AND tenant_id = ?", tid);
+        int roleCount = actor.superAdmin()
+                ? count("SELECT COUNT(*) FROM tq_role WHERE deleted = FALSE")
+                : count("SELECT COUNT(*) FROM tq_role WHERE deleted = FALSE AND (tenant_id = 0 OR tenant_id = ?)", tid);
+        int activeSessionCount = count("SELECT COUNT(*) FROM tq_device_session WHERE revoked = FALSE AND tenant_id = ?", tid);
+
+        // Real 7-day operation log trend (UTC dates, zero fake rows)
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        Map<String, Integer> dailyMap = new LinkedHashMap<>();
+        for (int i = 6; i >= 0; i--) {
+            dailyMap.put(today.minusDays(i).toString(), 0);
+        }
+        Timestamp since = Timestamp.from(today.minusDays(6).atStartOfDay().toInstant(java.time.ZoneOffset.UTC));
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT occurred_at FROM tq_operation_log WHERE tenant_id = ? AND occurred_at >= ?", tid, since)) {
+            Object ts = row.get("occurred_at");
+            if (ts != null) {
+                String day = ts.toString().substring(0, Math.min(10, ts.toString().length()));
+                if (dailyMap.containsKey(day)) {
+                    dailyMap.put(day, dailyMap.get(day) + 1);
+                }
+            }
+        }
+        List<Map<String, Object>> opLogTrend = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : dailyMap.entrySet()) {
+            opLogTrend.add(Map.of("date", e.getKey(), "count", e.getValue()));
+        }
+        int todayOpLogCount = dailyMap.getOrDefault(today.toString(), 0);
+
+        // Real staff distribution by organization
+        List<Map<String, Object>> orgStaffStats = new ArrayList<>();
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT o.name, COUNT(s.id) AS cnt FROM tq_org o "
+                        + "LEFT JOIN tq_staff s ON s.org_id = o.id AND s.deleted = FALSE AND s.tenant_id = o.tenant_id "
+                        + "WHERE o.deleted = FALSE AND o.tenant_id = ? GROUP BY o.id, o.name ORDER BY cnt DESC, o.id LIMIT 8",
+                tid)) {
+            orgStaffStats.add(Map.of(
+                    "name", str(row.get("name")),
+                    "count", ((Number) row.get("cnt")).intValue()
+            ));
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("orgCount", orgCount);
+        out.put("deptCount", deptCount);
+        out.put("positionCount", positionCount);
+        out.put("staffCount", staffCount);
+        out.put("userCount", userCount);
+        out.put("roleCount", roleCount);
+        out.put("activeSessionCount", activeSessionCount);
+        out.put("subscribedAppCount", appCatalog.size());
+        out.put("todayOpLogCount", todayOpLogCount);
+        out.put("opLogTrend", opLogTrend);
+        out.put("orgStaffStats", orgStaffStats);
+        out.put("subscribedAppCatalog", appCatalog);
+        return out;
+    }
+
+    private List<Map<String, Object>> loadSubscribedAppCatalog(List<String> subscribedApps) {
+        Set<String> allowed = new LinkedHashSet<>(subscribedApps);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT app_code, app_name, domain_name, default_path FROM tq_app WHERE status = 'ACTIVE' ORDER BY sort_order, app_code")) {
+            String code = str(r.get("app_code"));
+            if (!allowed.contains(code)) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("appCode", code);
+            m.put("appName", str(r.get("app_name")));
+            m.put("bizCode", strOrDefault(r.get("domain_name"), "ziwei"));
+            m.put("defaultPath", str(r.get("default_path")));
+            list.add(m);
+        }
+        return list;
+    }
+
+    private int count(String sql, Object... args) {
+        Integer n = jdbc.queryForObject(sql, Integer.class, args);
+        return n == null ? 0 : n;
     }
 
     private Map<String, Object> findTenantRowByHost(String normalizedHost) {

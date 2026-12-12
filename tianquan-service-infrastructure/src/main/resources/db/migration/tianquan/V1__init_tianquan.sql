@@ -427,14 +427,14 @@ INSERT INTO tq_tenant (id, code, name, subdomain, domain, subscribed_apps, conta
  '租户管理员', '+8613800000009', 'ACTIVE', 'PENDING', '等待同步 Cilium 路由', '测试租户 2')
 ON CONFLICT DO NOTHING;
 
--- 5.2 注册应用目录（与天枢 xingyuan 业务域真实已上线应用对齐；运行时自动同步天枢新增业务域与应用）
+-- 5.2 注册应用目录（归属 ziwei 业务域真实已上线应用；运行时自动同步天枢新增业务域与应用）
 INSERT INTO tq_app (app_code, app_name, domain_name, default_path, status, sort_order) VALUES
-('tianquan', '天权 · 身份与权限治理', 'xingyuan', '/iam/staffs',           'ACTIVE', 10),
-('tianshu',  '天枢 · 配置与注册中心', 'xingyuan', '/registry',             'ACTIVE', 20),
-('yuheng',   '玉衡 · API 网关',       'xingyuan', '/dashboard',            'ACTIVE', 30),
-('yaoguang', '瑶光 · 知识库与 Wiki',  'xingyuan', '/knowledge',            'ACTIVE', 40),
-('tianji',   '天机 · 流程编排',       'xingyuan', '/process-definitions',  'ACTIVE', 50),
-('tianxuan', '天璇 · 动态线程池治理', 'xingyuan', '/workbench',            'ACTIVE', 60)
+('tianquan', '天权 · 身份与权限治理', 'ziwei', '/iam/staffs',           'ACTIVE', 10),
+('tianshu',  '天枢 · 配置与注册中心', 'ziwei', '/registry',             'ACTIVE', 20),
+('yuheng',   '玉衡 · API 网关',       'ziwei', '/dashboard',            'ACTIVE', 30),
+('yaoguang', '瑶光 · 知识库与 Wiki',  'ziwei', '/knowledge',            'ACTIVE', 40),
+('tianji',   '天机 · 流程编排',       'ziwei', '/process-definitions',  'ACTIVE', 50),
+('tianxuan', '天璇 · 动态线程池治理', 'ziwei', '/workbench',            'ACTIVE', 60)
 ON CONFLICT DO NOTHING;
 
 -- 5.3 页面资源目录（仅真实已上线 6 大应用）

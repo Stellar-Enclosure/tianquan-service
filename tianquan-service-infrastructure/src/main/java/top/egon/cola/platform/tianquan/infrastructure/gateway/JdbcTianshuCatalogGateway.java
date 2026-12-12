@@ -86,7 +86,7 @@ public class JdbcTianshuCatalogGateway implements TianshuCatalogGateway {
         List<Map<String, Object>> synced = new ArrayList<>();
         try (Connection conn = DriverManager.getConnection(tianshuDbUrl, tianshuDbUser, tianshuDbPassword);
              PreparedStatement ps = conn.prepareStatement(
-                     "SELECT a.app_code, a.app_name, COALESCE(b.biz_name, a.biz_code, 'xingyuan') AS domain_name "
+                     "SELECT a.app_code, a.app_name, COALESCE(NULLIF(a.biz_code, ''), NULLIF(b.biz_code, ''), 'ziwei') AS domain_name "
                              + "FROM ddc_app_t0 a "
                              + "LEFT JOIN ddc_biz_t0 b ON b.biz_code = a.biz_code AND b.deleted_at IS NULL "
                              + "WHERE a.deleted_at IS NULL AND a.enabled = TRUE ORDER BY a.id")) {

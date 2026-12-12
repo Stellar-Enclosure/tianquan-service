@@ -9,6 +9,7 @@ public interface AuthGateway {
     Map<String, Object> resolveTenantByHost(String host);
     Map<String, Object> login(String tenantCode, String requestHost, String username, String password, String channel, String platform, String ip);
     void logout(String sessionKey);
-    ActorContext resolveByToken(String bearerToken, String requestedTenantCode);
+    ActorContext resolveByToken(String bearerToken);
     MePermissionsView loadMePermissions(ActorContext actor);
+    Map<String, Object> loadDashboardOverview(ActorContext actor);
 }

@@ -84,6 +84,11 @@ public class TianquanAuthController {
         return TianquanApiResponse.ok(authService.loadMePermissions(actorResolver.requireActor()));
     }
 
+    @GetMapping("/api/v1/tianquan/dashboard/overview")
+    public TianquanApiResponse<Map<String, Object>> dashboardOverview() {
+        return TianquanApiResponse.ok(authService.loadDashboardOverview(actorResolver.requireActor()));
+    }
+
     @GetMapping(value = "/api/v1/tianquan/portal/config.js", produces = "application/javascript;charset=UTF-8")
     public ResponseEntity<byte[]> portalRuntimeConfig(HttpServletRequest request) {
         String host = resolveRequestHost(request).replaceAll("[^a-z0-9.-]", "");
