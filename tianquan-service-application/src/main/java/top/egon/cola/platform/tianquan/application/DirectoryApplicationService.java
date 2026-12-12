@@ -2,6 +2,8 @@ package top.egon.cola.platform.tianquan.application;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import top.egon.cola.platform.tianquan.common.TianquanPageData;
+import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
 import top.egon.cola.platform.tianquan.domain.gateway.DirectoryGateway;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
 
@@ -20,6 +22,12 @@ public class DirectoryApplicationService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listTenants(ActorContext actor, String name, String code, String status) {
         return directoryGateway.listTenants(actor, name, code, status);
+    }
+
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageTenants(
+            ActorContext actor, String name, String code, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(directoryGateway.listTenants(actor, name, code, status), pageQuery);
     }
 
     @Transactional(readOnly = true)
@@ -67,6 +75,12 @@ public class DirectoryApplicationService {
         return directoryGateway.listRegions(actor, name, code, levelNo, status);
     }
 
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageRegions(
+            ActorContext actor, String name, String code, Integer levelNo, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(directoryGateway.listRegions(actor, name, code, levelNo, status), pageQuery);
+    }
+
     @Transactional
     public Map<String, Object> createRegion(ActorContext actor, Map<String, Object> body) {
         return directoryGateway.createRegion(actor, body);
@@ -85,6 +99,12 @@ public class DirectoryApplicationService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listOrganizations(ActorContext actor, String name, String code, Long regionId, String status) {
         return directoryGateway.listOrganizations(actor, name, code, regionId, status);
+    }
+
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageOrganizations(
+            ActorContext actor, String name, String code, Long regionId, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(directoryGateway.listOrganizations(actor, name, code, regionId, status), pageQuery);
     }
 
     @Transactional
@@ -107,6 +127,12 @@ public class DirectoryApplicationService {
         return directoryGateway.listDepartments(actor, orgId, name, code, status);
     }
 
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageDepartments(
+            ActorContext actor, Long orgId, String name, String code, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(directoryGateway.listDepartments(actor, orgId, name, code, status), pageQuery);
+    }
+
     @Transactional
     public Map<String, Object> createDepartment(ActorContext actor, Map<String, Object> body) {
         return directoryGateway.createDepartment(actor, body);
@@ -125,6 +151,12 @@ public class DirectoryApplicationService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listPositions(ActorContext actor, Long deptId, String name, String code, String sequence, String status) {
         return directoryGateway.listPositions(actor, deptId, name, code, sequence, status);
+    }
+
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pagePositions(
+            ActorContext actor, Long deptId, String name, String code, String sequence, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(directoryGateway.listPositions(actor, deptId, name, code, sequence, status), pageQuery);
     }
 
     @Transactional
@@ -147,6 +179,12 @@ public class DirectoryApplicationService {
         return directoryGateway.listUsers(actor, username, realName, mobile, email, status);
     }
 
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageUsers(
+            ActorContext actor, String username, String realName, String mobile, String email, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(directoryGateway.listUsers(actor, username, realName, mobile, email, status), pageQuery);
+    }
+
     @Transactional
     public Map<String, Object> createUser(ActorContext actor, Map<String, Object> body) {
         return directoryGateway.createUser(actor, body);
@@ -165,6 +203,12 @@ public class DirectoryApplicationService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listStaffs(ActorContext actor, Long orgId, Long deptId, String empNo, String name, String status) {
         return directoryGateway.listStaffs(actor, orgId, deptId, empNo, name, status);
+    }
+
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageStaffs(
+            ActorContext actor, Long orgId, Long deptId, String empNo, String name, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(directoryGateway.listStaffs(actor, orgId, deptId, empNo, name, status), pageQuery);
     }
 
     @Transactional

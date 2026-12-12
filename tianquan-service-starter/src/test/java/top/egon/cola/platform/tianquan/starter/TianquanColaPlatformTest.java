@@ -273,4 +273,73 @@ class TianquanColaPlatformTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void shouldReturnStandardPageMetaAcrossPaginatedEndpoints() throws Exception {
+        String token = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "Pagination Test");
+
+        // 1. /tenants/page (3 seeded tenants: pageSize=2 -> page 1 hasNext=true, hasPrevious=false, pages=2)
+        mockMvc.perform(get("/api/v1/tianquan/tenants/page")
+                        .param("pageNo", "1")
+                        .param("pageSize", "2")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records.length()").value(2))
+                .andExpect(jsonPath("$.data.page.total").value(3))
+                .andExpect(jsonPath("$.data.page.pageNo").value(1))
+                .andExpect(jsonPath("$.data.page.pageSize").value(2))
+                .andExpect(jsonPath("$.data.page.pages").value(2))
+                .andExpect(jsonPath("$.data.page.hasNext").value(true))
+                .andExpect(jsonPath("$.data.page.hasPrevious").value(false));
+
+        // Page 2 -> 1 record, hasNext=false, hasPrevious=true
+        mockMvc.perform(get("/api/v1/tianquan/tenants/page")
+                        .param("pageNo", "2")
+                        .param("pageSize", "2")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records.length()").value(1))
+                .andExpect(jsonPath("$.data.page.pageNo").value(2))
+                .andExpect(jsonPath("$.data.page.hasNext").value(false))
+                .andExpect(jsonPath("$.data.page.hasPrevious").value(true));
+
+        // 2. /roles/page (9 seeded roles)
+        mockMvc.perform(get("/api/v1/tianquan/roles/page")
+                        .param("pageNo", "1")
+                        .param("pageSize", "5")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records.length()").value(5))
+                .andExpect(jsonPath("$.data.page.hasNext").value(true));
+
+        // 3. /oauth/clients/page (7 seeded clients) & /oauth/resource-servers/page (6 seeded servers)
+        mockMvc.perform(get("/api/v1/tianquan/oauth/clients/page")
+                        .param("pageNo", "1")
+                        .param("pageSize", "4")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records.length()").value(4))
+                .andExpect(jsonPath("$.data.page.total").value(7))
+                .andExpect(jsonPath("$.data.page.pages").value(2));
+
+        mockMvc.perform(get("/api/v1/tianquan/oauth/resource-servers/page")
+                        .param("pageNo", "1")
+                        .param("pageSize", "10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page.total").value(6))
+                .andExpect(jsonPath("$.data.page.hasNext").value(false));
+
+        // 4. /operation-logs/page with SQL COUNT(*) + JSON summaryQuery filter
+        mockMvc.perform(get("/api/v1/tianquan/operation-logs/page")
+                        .param("summaryQuery", "Pagination Test")
+                        .param("pageNo", "1")
+                        .param("pageSize", "10")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records.length()").value(1))
+                .andExpect(jsonPath("$.data.page.total").value(1))
+                .andExpect(jsonPath("$.data.page.pageNo").value(1))
+                .andExpect(jsonPath("$.data.page.pageSize").value(10));
+    }
 }

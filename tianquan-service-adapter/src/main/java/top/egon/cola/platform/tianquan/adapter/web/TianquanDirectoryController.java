@@ -3,6 +3,8 @@ package top.egon.cola.platform.tianquan.adapter.web;
 import org.springframework.web.bind.annotation.*;
 import top.egon.cola.platform.tianquan.application.DirectoryApplicationService;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
+import top.egon.cola.platform.tianquan.common.TianquanPageData;
+import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +29,17 @@ public class TianquanDirectoryController {
             @RequestParam(required = false) String code,
             @RequestParam(required = false) String status) {
         return TianquanApiResponse.ok(service.listTenants(actorResolver.requireActor(), name, code, status));
+    }
+
+    @GetMapping("/tenants/page")
+    public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageTenants(
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer pageNo,
+            @RequestParam(required = false) Integer pageSize) {
+        return TianquanApiResponse.ok(service.pageTenants(
+                actorResolver.requireActor(), name, code, status, TianquanPageQuery.of(pageNo, pageSize)));
     }
 
     @GetMapping("/tenants/gateway-meta")
@@ -80,6 +93,18 @@ public class TianquanDirectoryController {
         return TianquanApiResponse.ok(service.listRegions(actorResolver.requireActor(), name, code, levelNo, status));
     }
 
+    @GetMapping("/regions/page")
+    public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageRegions(
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) Integer levelNo,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer pageNo,
+            @RequestParam(required = false) Integer pageSize) {
+        return TianquanApiResponse.ok(service.pageRegions(
+                actorResolver.requireActor(), name, code, levelNo, status, TianquanPageQuery.of(pageNo, pageSize)));
+    }
+
     @PostMapping("/regions")
     public TianquanApiResponse<Map<String, Object>> createRegion(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createRegion(actorResolver.requireActor(), body));
@@ -106,6 +131,18 @@ public class TianquanDirectoryController {
         return TianquanApiResponse.ok(service.listOrganizations(actorResolver.requireActor(), name, code, regionId, status));
     }
 
+    @GetMapping("/organizations/page")
+    public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageOrganizations(
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) Long regionId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer pageNo,
+            @RequestParam(required = false) Integer pageSize) {
+        return TianquanApiResponse.ok(service.pageOrganizations(
+                actorResolver.requireActor(), name, code, regionId, status, TianquanPageQuery.of(pageNo, pageSize)));
+    }
+
     @PostMapping("/organizations")
     public TianquanApiResponse<Map<String, Object>> createOrganization(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createOrganization(actorResolver.requireActor(), body));
@@ -130,6 +167,18 @@ public class TianquanDirectoryController {
             @RequestParam(required = false) String code,
             @RequestParam(required = false) String status) {
         return TianquanApiResponse.ok(service.listDepartments(actorResolver.requireActor(), orgId, name, code, status));
+    }
+
+    @GetMapping("/departments/page")
+    public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageDepartments(
+            @RequestParam(required = false) Long orgId,
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer pageNo,
+            @RequestParam(required = false) Integer pageSize) {
+        return TianquanApiResponse.ok(service.pageDepartments(
+                actorResolver.requireActor(), orgId, name, code, status, TianquanPageQuery.of(pageNo, pageSize)));
     }
 
     @PostMapping("/departments")
@@ -159,6 +208,19 @@ public class TianquanDirectoryController {
         return TianquanApiResponse.ok(service.listPositions(actorResolver.requireActor(), deptId, name, code, sequence, status));
     }
 
+    @GetMapping("/positions/page")
+    public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pagePositions(
+            @RequestParam(required = false) Long deptId,
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) String sequence,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer pageNo,
+            @RequestParam(required = false) Integer pageSize) {
+        return TianquanApiResponse.ok(service.pagePositions(
+                actorResolver.requireActor(), deptId, name, code, sequence, status, TianquanPageQuery.of(pageNo, pageSize)));
+    }
+
     @PostMapping("/positions")
     public TianquanApiResponse<Map<String, Object>> createPosition(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createPosition(actorResolver.requireActor(), body));
@@ -184,6 +246,19 @@ public class TianquanDirectoryController {
             @RequestParam(required = false) String email,
             @RequestParam(required = false) String status) {
         return TianquanApiResponse.ok(service.listUsers(actorResolver.requireActor(), username, realName, mobile, email, status));
+    }
+
+    @GetMapping("/users/page")
+    public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageUsers(
+            @RequestParam(required = false) String username,
+            @RequestParam(required = false) String realName,
+            @RequestParam(required = false) String mobile,
+            @RequestParam(required = false) String email,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer pageNo,
+            @RequestParam(required = false) Integer pageSize) {
+        return TianquanApiResponse.ok(service.pageUsers(
+                actorResolver.requireActor(), username, realName, mobile, email, status, TianquanPageQuery.of(pageNo, pageSize)));
     }
 
     @PostMapping("/users")
@@ -216,6 +291,19 @@ public class TianquanDirectoryController {
             @RequestParam(required = false) String name,
             @RequestParam(required = false) String status) {
         return TianquanApiResponse.ok(service.listStaffs(actorResolver.requireActor(), orgId, deptId, empNo, name, status));
+    }
+
+    @GetMapping("/staffs/page")
+    public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageStaffs(
+            @RequestParam(required = false) Long orgId,
+            @RequestParam(required = false) Long deptId,
+            @RequestParam(required = false) String empNo,
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer pageNo,
+            @RequestParam(required = false) Integer pageSize) {
+        return TianquanApiResponse.ok(service.pageStaffs(
+                actorResolver.requireActor(), orgId, deptId, empNo, name, status, TianquanPageQuery.of(pageNo, pageSize)));
     }
 
     @PostMapping("/staffs")

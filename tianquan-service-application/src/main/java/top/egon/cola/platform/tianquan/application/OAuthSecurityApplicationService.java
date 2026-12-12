@@ -2,6 +2,8 @@ package top.egon.cola.platform.tianquan.application;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import top.egon.cola.platform.tianquan.common.TianquanPageData;
+import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
 import top.egon.cola.platform.tianquan.domain.gateway.OAuthSecurityGateway;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
 
@@ -20,6 +22,12 @@ public class OAuthSecurityApplicationService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listClients(ActorContext actor, String clientId, String name, String clientType, String status) {
         return oauthSecurityGateway.listClients(actor, clientId, name, clientType, status);
+    }
+
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageClients(
+            ActorContext actor, String clientId, String name, String clientType, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(oauthSecurityGateway.listClients(actor, clientId, name, clientType, status), pageQuery);
     }
 
     @Transactional
@@ -52,6 +60,12 @@ public class OAuthSecurityApplicationService {
         return oauthSecurityGateway.listResourceServers(actor, code, name, status);
     }
 
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageResourceServers(
+            ActorContext actor, String code, String name, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(oauthSecurityGateway.listResourceServers(actor, code, name, status), pageQuery);
+    }
+
     @Transactional
     public Map<String, Object> createResourceServer(ActorContext actor, Map<String, Object> body) {
         return oauthSecurityGateway.createResourceServer(actor, body);
@@ -72,6 +86,12 @@ public class OAuthSecurityApplicationService {
         return oauthSecurityGateway.listSessions(actor, username, tenantId, channel, ip);
     }
 
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageSessions(
+            ActorContext actor, String username, Long tenantId, String channel, String ip, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(oauthSecurityGateway.listSessions(actor, username, tenantId, channel, ip), pageQuery);
+    }
+
     @Transactional
     public Map<String, Object> revokeSingleSession(ActorContext actor, long sessionId, String reason) {
         return oauthSecurityGateway.revokeSingleSession(actor, sessionId, reason);
@@ -80,6 +100,11 @@ public class OAuthSecurityApplicationService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listSigningKeys(ActorContext actor) {
         return oauthSecurityGateway.listSigningKeys(actor);
+    }
+
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageSigningKeys(ActorContext actor, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(oauthSecurityGateway.listSigningKeys(actor), pageQuery);
     }
 
     @Transactional(readOnly = true)

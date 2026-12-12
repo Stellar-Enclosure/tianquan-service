@@ -2,6 +2,8 @@ package top.egon.cola.platform.tianquan.application;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import top.egon.cola.platform.tianquan.common.TianquanPageData;
+import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
 import top.egon.cola.platform.tianquan.domain.gateway.RbacGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.TianshuCatalogGateway;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
@@ -39,6 +41,13 @@ public class RbacApplicationService {
     public List<Map<String, Object>> listRoles(ActorContext actor, Long groupId, String name, String code,
                                                String originType, String status) {
         return rbacGateway.listRoles(actor, groupId, name, code, originType, status);
+    }
+
+    @Transactional(readOnly = true)
+    public TianquanPageData<Map<String, Object>> pageRoles(
+            ActorContext actor, Long groupId, String name, String code,
+            String originType, String status, TianquanPageQuery pageQuery) {
+        return TianquanPageData.slice(rbacGateway.listRoles(actor, groupId, name, code, originType, status), pageQuery);
     }
 
     @Transactional

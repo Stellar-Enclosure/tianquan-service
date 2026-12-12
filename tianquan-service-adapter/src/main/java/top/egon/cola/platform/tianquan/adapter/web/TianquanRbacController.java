@@ -3,6 +3,8 @@ package top.egon.cola.platform.tianquan.adapter.web;
 import org.springframework.web.bind.annotation.*;
 import top.egon.cola.platform.tianquan.application.RbacApplicationService;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
+import top.egon.cola.platform.tianquan.common.TianquanPageData;
+import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
 
 import java.util.List;
 import java.util.Map;
@@ -37,6 +39,19 @@ public class TianquanRbacController {
             @RequestParam(required = false) String originType,
             @RequestParam(required = false) String status) {
         return TianquanApiResponse.ok(service.listRoles(actorResolver.requireActor(), groupId, name, code, originType, status));
+    }
+
+    @GetMapping("/roles/page")
+    public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageRoles(
+            @RequestParam(required = false) Long groupId,
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String code,
+            @RequestParam(required = false) String originType,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer pageNo,
+            @RequestParam(required = false) Integer pageSize) {
+        return TianquanApiResponse.ok(service.pageRoles(
+                actorResolver.requireActor(), groupId, name, code, originType, status, TianquanPageQuery.of(pageNo, pageSize)));
     }
 
     @PostMapping("/roles")

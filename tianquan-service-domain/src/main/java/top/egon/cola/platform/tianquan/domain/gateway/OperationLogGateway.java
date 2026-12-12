@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianquan.domain.gateway;
 
+import top.egon.cola.platform.tianquan.common.TianquanPageData;
+import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
 
 import java.util.List;
@@ -11,4 +13,9 @@ public interface OperationLogGateway {
     List<Map<String, Object>> query(
             ActorContext actor, String biz, Long tenantId, String appCode,
             Long staffId, Long orgId, String action, String result, String summaryQuery);
+
+    TianquanPageData<Map<String, Object>> queryPage(
+            ActorContext actor, String biz, Long tenantId, String appCode,
+            Long staffId, Long orgId, String action, String result, String summaryQuery,
+            TianquanPageQuery pageQuery);
 }
