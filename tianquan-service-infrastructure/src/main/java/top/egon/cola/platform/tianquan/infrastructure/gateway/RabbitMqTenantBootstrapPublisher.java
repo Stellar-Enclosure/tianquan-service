@@ -39,6 +39,7 @@ public class RabbitMqTenantBootstrapPublisher implements TenantBootstrapPublishe
     private final boolean verifyHostname;
     private final String caCertPath;
     private final String exchangeName;
+    private final boolean declareExchange;
     private final ObjectMapper objectMapper;
     private volatile SSLContext cachedSslContext;
 
@@ -53,6 +54,7 @@ public class RabbitMqTenantBootstrapPublisher implements TenantBootstrapPublishe
             @Value("${spring.rabbitmq.ssl.verify-hostname:true}") boolean verifyHostname,
             @Value("${tianquan.rabbitmq.ca-cert:/etc/stellar/trust/ca.crt}") String caCertPath,
             @Value("${tianquan.rabbitmq.tenant-bootstrap-exchange:stellar.tenant.bootstrap.fanout}") String exchangeName,
+            @Value("${tianquan.rabbitmq.declare-exchange:false}") boolean declareExchange,
             ObjectMapper objectMapper
     ) {
         this.host = host == null ? "" : host.trim();
@@ -67,6 +69,7 @@ public class RabbitMqTenantBootstrapPublisher implements TenantBootstrapPublishe
         this.exchangeName = (exchangeName == null || exchangeName.isBlank())
                 ? "stellar.tenant.bootstrap.fanout"
                 : exchangeName.trim();
+        this.declareExchange = declareExchange;
         this.objectMapper = objectMapper;
     }
 
@@ -103,7 +106,9 @@ public class RabbitMqTenantBootstrapPublisher implements TenantBootstrapPublishe
 
             try (Connection conn = factory.newConnection("tianquan-tenant-bootstrap");
                  Channel ch = conn.createChannel()) {
-                ch.exchangeDeclare(exchangeName, BuiltinExchangeType.FANOUT, true);
+                if (declareExchange) {
+                    ch.exchangeDeclare(exchangeName, BuiltinExchangeType.FANOUT, true);
+                }
                 ch.confirmSelect();
                 ch.basicPublish(exchangeName, "", props, body);
                 ch.waitForConfirmsOrDie(5_000L);
