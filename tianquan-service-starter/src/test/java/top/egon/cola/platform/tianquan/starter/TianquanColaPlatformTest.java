@@ -607,7 +607,7 @@ class TianquanColaPlatformTest {
         String superToken = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "V4 Feature Test");
         String t1Token = loginAndGetToken("test1", "tenant-admin", "Tenant@2026", "BROWSER", "T1 Feature Test");
 
-        // 1. Verify restructured menu groups in me/permissions: 组织与用户 / 授权 / 身份与安全(含操作日志) / 企业公告
+        // 1. Verify tianquan menu groups stay unchanged: 组织与用户 / 授权 / 身份与安全(含操作日志) / 企业公告
         MvcResult meRes = mockMvc.perform(get("/api/v1/tianquan/me/permissions")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
                 .andExpect(status().isOk())
@@ -737,6 +737,117 @@ class TianquanColaPlatformTest {
         // Cleanup spark tenant
         mockMvc.perform(delete("/api/v1/tianquan/tenants/" + sparkId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSaveFullOrganizationModelingFieldsAndRegisterTianshuModelingCatalog() throws Exception {
+        String superToken = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "V5 Org Test Super");
+        String t1Token = loginAndGetToken("test1", "tenant-admin", "Tenant@2026", "BROWSER", "V5 Org Test T1");
+
+        // 1. Verify Tianshu workspace exposes the 6 「企业建模基础资料」 pages in Resource Catalog
+        MvcResult wsRes = mockMvc.perform(get("/api/v1/tianquan/me/workspace")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        Map<String, Object> wsData = (Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                wsRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        List<Map<String, Object>> apps = (List<Map<String, Object>>) wsData.get("apps");
+        Map<String, Object> tianshuApp = apps.stream()
+                .filter(a -> "tianshu".equals(a.get("appCode")))
+                .findFirst().orElseThrow();
+        List<Map<String, Object>> tianshuPages = (List<Map<String, Object>>) tianshuApp.get("pages");
+        List<String> modelingRoutes = tianshuPages.stream()
+                .filter(p -> "企业建模基础资料".equals(p.get("groupLabel")))
+                .map(p -> String.valueOf(p.get("route")))
+                .toList();
+        assertThat(modelingRoutes).containsExactlyInAnyOrder(
+                "/modeling/currencies",
+                "/modeling/exchange-rates",
+                "/modeling/function-types",
+                "/modeling/admin-regions",
+                "/modeling/tax-id-types",
+                "/modeling/industries"
+        );
+
+        // 2. Organization 6-section creation + accounting org validation
+        mockMvc.perform(post("/api/v1/tianquan/organizations")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "code", "BU-00001",
+                                "name", "星图上海有限公司",
+                                "orgForm", "COMPANY",
+                                "isAccountingOrg", true,
+                                "accountingOrgType", "LEGAL_ENTITY",
+                                "countryCode", "CN"
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        Map<String, Object> orgBody = new java.util.LinkedHashMap<>();
+        orgBody.put("code", "BU-00001");
+        orgBody.put("name", "星图上海科技有限公司");
+        orgBody.put("shortName", "星图上海");
+        orgBody.put("orgForm", "COMPANY");
+        orgBody.put("description", "华东研发与结算主体");
+        orgBody.put("isAccountingOrg", true);
+        orgBody.put("accountingOrgType", "LEGAL_ENTITY");
+        orgBody.put("countryCode", "CN");
+        orgBody.put("currencyCode", "CNY");
+        orgBody.put("functionTypeCodes", List.of("PROCUREMENT", "SALES", "RD", "SETTLEMENT"));
+        orgBody.put("contactName", "李明");
+        orgBody.put("contactPhone", "021-88886666");
+        orgBody.put("address", "上海市浦东新区张江路 88 号");
+        orgBody.put("postalCode", "201203");
+        orgBody.put("fax", "021-88886600");
+        orgBody.put("email", "shanghai@atlas.example");
+        orgBody.put("idTypeCode", "CN_USCC");
+        orgBody.put("registrationNo", "91310000MA1ATLAS01");
+        orgBody.put("branchCode", "SH-01");
+        orgBody.put("dunsCode", "543219876");
+        orgBody.put("companyName", "星图上海科技有限公司");
+        orgBody.put("companyType", "有限责任公司");
+        orgBody.put("legalRep", "张伟");
+        orgBody.put("registeredAddress", "中国（上海）自由贸易试验区张江路 88 号");
+        orgBody.put("establishedDate", "2024-06-01");
+        orgBody.put("businessTermEnd", "2054-05-31");
+        orgBody.put("industryCode", "CN-I65");
+        orgBody.put("businessScope", "软件开发、企业级云平台技术服务");
+        orgBody.put("taxpayerId", "91310000MA1ATLAS01");
+        orgBody.put("companyPhone", "021-88886666");
+        orgBody.put("bankName", "招商银行上海张江支行");
+        orgBody.put("bankAccount", "1219000011223344");
+        orgBody.put("taxpayerType", "GENERAL");
+
+        MvcResult createdOrgRes = mockMvc.perform(post("/api/v1/tianquan/organizations")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(orgBody)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.code").value("BU-00001"))
+                .andReturn();
+        long orgId = ((Number) ((Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                createdOrgRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data")).get("id")).longValue();
+
+        mockMvc.perform(get("/api/v1/tianquan/organizations")
+                        .param("code", "BU-00001")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].shortName").value("星图上海"))
+                .andExpect(jsonPath("$.data[0].isAccountingOrg").value(true))
+                .andExpect(jsonPath("$.data[0].accountingOrgType").value("LEGAL_ENTITY"))
+                .andExpect(jsonPath("$.data[0].countryCode").value("CN"))
+                .andExpect(jsonPath("$.data[0].currencyCode").value("CNY"))
+                .andExpect(jsonPath("$.data[0].functionTypeCodes.length()").value(4))
+                .andExpect(jsonPath("$.data[0].industryCode").value("CN-I65"))
+                .andExpect(jsonPath("$.data[0].idTypeCode").value("CN_USCC"))
+                .andExpect(jsonPath("$.data[0].taxpayerType").value("GENERAL"));
+
+        // Cleanup
+        mockMvc.perform(delete("/api/v1/tianquan/organizations/" + orgId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
                 .andExpect(status().isOk());
     }
 }

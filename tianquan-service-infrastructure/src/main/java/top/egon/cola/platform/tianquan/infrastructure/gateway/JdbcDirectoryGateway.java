@@ -879,44 +879,180 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public List<Map<String, Object>> listOrganizations(ActorContext actor, String name, String code, Long regionId, String status) {
+        long tid = actor.tenantId();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT o.id, o.parent_id, o.region_id, r.name AS region_name, o.code, o.name, o.legal_rep, o.credit_code, o.contact_name, o.contact_phone, o.address, o.status "
-                        + "FROM tq_org o LEFT JOIN tq_region r ON r.id = o.region_id WHERE o.deleted = FALSE AND o.tenant_id = ? ORDER BY o.id", actor.tenantId())) {
+                "SELECT o.id, o.parent_id, o.region_id, r.name AS region_name, o.code, o.name, o.short_name, o.org_form, o.description, "
+                        + "o.is_accounting_org, o.accounting_org_type, o.country_code, o.currency_code, o.function_type_codes, "
+                        + "o.admin_region_id, o.admin_region_path, o.contact_name, o.contact_phone, o.address, o.postal_code, o.fax, o.email, "
+                        + "o.id_type_code, o.registration_no, o.credit_code, o.branch_code, o.duns_code, o.company_name, o.company_type, "
+                        + "o.legal_rep, o.registered_address, o.established_date, o.business_term_end, o.industry_code, o.business_scope, "
+                        + "o.taxpayer_id, o.company_phone, o.bank_name, o.bank_account, o.taxpayer_type, o.status "
+                        + "FROM tq_org o LEFT JOIN tq_region r ON r.id = o.region_id WHERE o.deleted = FALSE AND o.tenant_id = ? ORDER BY o.id", tid)) {
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("status"), status)) continue;
             if (regionId != null && !regionId.equals(toLong(r.get("region_id")))) continue;
+            List<String> fnCodes = json.parseStringList(r.get("function_type_codes"));
+            List<Long> arPath = json.parseLongList(r.get("admin_region_path"));
+            Long adminRegionId = toLong(r.get("admin_region_id"));
+            String registrationNo = strOrDefault(r.get("registration_no"), str(r.get("credit_code")));
+
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", r.get("id")); m.put("parentId", r.get("parent_id")); m.put("regionId", r.get("region_id")); m.put("regionName", r.get("region_name"));
-            m.put("code", r.get("code")); m.put("name", r.get("name")); m.put("legalRep", r.get("legal_rep")); m.put("creditCode", r.get("credit_code"));
-            m.put("contactName", r.get("contact_name")); m.put("contactPhone", r.get("contact_phone")); m.put("address", r.get("address")); m.put("status", r.get("status"));
+            m.put("id", r.get("id"));
+            m.put("parentId", r.get("parent_id"));
+            m.put("regionId", r.get("region_id"));
+            m.put("regionName", r.get("region_name"));
+            // 1. Basic info
+            m.put("code", str(r.get("code")));
+            m.put("name", str(r.get("name")));
+            m.put("shortName", str(r.get("short_name")));
+            m.put("orgForm", strOrDefault(r.get("org_form"), "COMPANY"));
+            m.put("description", str(r.get("description")));
+            // 2. Accounting org info
+            boolean isAcct = Boolean.TRUE.equals(r.get("is_accounting_org"))
+                    || (r.get("is_accounting_org") instanceof Number n && n.intValue() != 0);
+            m.put("isAccountingOrg", isAcct);
+            m.put("accountingOrgType", str(r.get("accounting_org_type")));
+            // 3. Country & currency (master data owned by Tianshu)
+            m.put("countryCode", str(r.get("country_code")));
+            m.put("currencyCode", str(r.get("currency_code")));
+            // 4. Function types
+            m.put("functionTypeCodes", fnCodes);
+            // 5. Geo & contact
+            m.put("adminRegionId", adminRegionId);
+            m.put("adminRegionPath", arPath);
+            m.put("contactName", str(r.get("contact_name")));
+            m.put("contactPhone", str(r.get("contact_phone")));
+            m.put("address", str(r.get("address")));
+            m.put("postalCode", str(r.get("postal_code")));
+            m.put("fax", str(r.get("fax")));
+            m.put("email", str(r.get("email")));
+            // 6. Business registration & tax details
+            m.put("idTypeCode", str(r.get("id_type_code")));
+            m.put("registrationNo", registrationNo);
+            m.put("creditCode", strOrDefault(r.get("credit_code"), registrationNo));
+            m.put("branchCode", str(r.get("branch_code")));
+            m.put("dunsCode", str(r.get("duns_code")));
+            m.put("companyName", str(r.get("company_name")));
+            m.put("companyType", str(r.get("company_type")));
+            m.put("legalRep", str(r.get("legal_rep")));
+            m.put("registeredAddress", str(r.get("registered_address")));
+            m.put("establishedDate", str(r.get("established_date")));
+            m.put("businessTermEnd", str(r.get("business_term_end")));
+            m.put("industryCode", str(r.get("industry_code")));
+            m.put("businessScope", str(r.get("business_scope")));
+            m.put("taxpayerId", str(r.get("taxpayer_id")));
+            m.put("companyPhone", str(r.get("company_phone")));
+            m.put("bankName", str(r.get("bank_name")));
+            m.put("bankAccount", str(r.get("bank_account")));
+            m.put("taxpayerType", str(r.get("taxpayer_type")));
+            m.put("status", str(r.get("status")));
             out.add(m);
         }
         return out;
     }
 
-    @Override
-    public Map<String, Object> createOrganization(ActorContext actor, Map<String, Object> body) {
+    private record OrgPayload(
+            Long parentId, Long regionId, String code, String name, String shortName, String orgForm, String description,
+            boolean isAccountingOrg, String accountingOrgType, String countryCode, String currencyCode,
+            String functionTypeCodesJson, Long adminRegionId, String adminRegionPathJson,
+            String contactName, String contactPhone, String address, String postalCode, String fax, String email,
+            String idTypeCode, String registrationNo, String creditCode, String branchCode, String dunsCode,
+            String companyName, String companyType, String legalRep, String registeredAddress,
+            String establishedDate, String businessTermEnd, String industryCode, String businessScope,
+            String taxpayerId, String companyPhone, String bankName, String bankAccount, String taxpayerType, String status
+    ) {}
+
+    private OrgPayload parseAndValidateOrgPayload(Map<String, Object> body) {
         String code = requireText(body, "code", "组织编码不能为空");
         String name = requireText(body, "name", "组织名称不能为空");
+        boolean isAcct = Boolean.TRUE.equals(body.get("isAccountingOrg"))
+                || "true".equalsIgnoreCase(str(body.get("isAccountingOrg")));
+        String countryCode = str(body.get("countryCode")).toUpperCase(Locale.ROOT);
+        String currencyCode = str(body.get("currencyCode")).toUpperCase(Locale.ROOT);
+        String accountingOrgType = str(body.get("accountingOrgType")).toUpperCase(Locale.ROOT);
+        if (isAcct) {
+            if (countryCode.isEmpty()) throw TianquanBizException.badRequest("核算组织必须填写国家/地区");
+            if (currencyCode.isEmpty()) throw TianquanBizException.badRequest("核算组织必须填写币种");
+            if (accountingOrgType.isEmpty()) accountingOrgType = "LEGAL_ENTITY";
+        } else {
+            accountingOrgType = "";
+        }
+        List<String> fnCodes = toStringList(body.get("functionTypeCodes"));
+        List<Long> arPath = toLongList(body.get("adminRegionPath"));
+        Long adminRegionId = toLong(body.get("adminRegionId"));
+        if (adminRegionId == null && !arPath.isEmpty()) {
+            adminRegionId = arPath.getLast();
+        }
+        String registrationNo = strOrDefault(body.get("registrationNo"), str(body.get("creditCode")));
+        String creditCode = strOrDefault(body.get("creditCode"), registrationNo);
+        return new OrgPayload(
+                toLong(body.get("parentId")),
+                toLong(body.get("regionId")),
+                code, name, str(body.get("shortName")), strOrDefault(body.get("orgForm"), "COMPANY").toUpperCase(Locale.ROOT),
+                str(body.get("description")),
+                isAcct, accountingOrgType, countryCode, currencyCode,
+                json.toJson(fnCodes, "[]"),
+                adminRegionId,
+                json.toJson(arPath, "[]"),
+                str(body.get("contactName")), str(body.get("contactPhone")), str(body.get("address")),
+                str(body.get("postalCode")), str(body.get("fax")), str(body.get("email")),
+                str(body.get("idTypeCode")).toUpperCase(Locale.ROOT),
+                registrationNo, creditCode,
+                str(body.get("branchCode")), str(body.get("dunsCode")),
+                str(body.get("companyName")), str(body.get("companyType")),
+                str(body.get("legalRep")), str(body.get("registeredAddress")),
+                str(body.get("establishedDate")), str(body.get("businessTermEnd")),
+                str(body.get("industryCode")).toUpperCase(Locale.ROOT), str(body.get("businessScope")),
+                str(body.get("taxpayerId")), str(body.get("companyPhone")),
+                str(body.get("bankName")), str(body.get("bankAccount")),
+                str(body.get("taxpayerType")), strOrDefault(body.get("status"), "ACTIVE")
+        );
+    }
+
+    @Override
+    public Map<String, Object> createOrganization(ActorContext actor, Map<String, Object> body) {
+        OrgPayload p = parseAndValidateOrgPayload(body);
         long id = insertReturningId(jdbc,
-                "INSERT INTO tq_org (tenant_id, parent_id, region_id, code, name, legal_rep, credit_code, contact_name, contact_phone, address, status, create_user, update_user) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                actor.tenantId(), toLong(body.get("parentId")), toLong(body.get("regionId")), code, name,
-                str(body.get("legalRep")), str(body.get("creditCode")), str(body.get("contactName")), str(body.get("contactPhone")),
-                str(body.get("address")), strOrDefault(body.get("status"), "ACTIVE"), actor.userId(), actor.userId());
-        opLog.record(actor, "IAM_ORG", "tianquan", "ORG_CREATE", "SUCCESS", Map.of("orgId", id, "code", code, "name", name));
-        return Map.of("id", id, "code", code, "name", name);
+                "INSERT INTO tq_org (tenant_id, parent_id, region_id, code, name, short_name, org_form, description, "
+                        + "is_accounting_org, accounting_org_type, country_code, currency_code, function_type_codes, "
+                        + "admin_region_id, admin_region_path, contact_name, contact_phone, address, postal_code, fax, email, "
+                        + "id_type_code, registration_no, credit_code, branch_code, duns_code, company_name, company_type, "
+                        + "legal_rep, registered_address, established_date, business_term_end, industry_code, business_scope, "
+                        + "taxpayer_id, company_phone, bank_name, bank_account, taxpayer_type, status, create_user, update_user) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                actor.tenantId(), p.parentId(), p.regionId(), p.code(), p.name(), p.shortName(), p.orgForm(), p.description(),
+                p.isAccountingOrg(), p.accountingOrgType(), p.countryCode(), p.currencyCode(), p.functionTypeCodesJson(),
+                p.adminRegionId(), p.adminRegionPathJson(), p.contactName(), p.contactPhone(), p.address(), p.postalCode(), p.fax(), p.email(),
+                p.idTypeCode(), p.registrationNo(), p.creditCode(), p.branchCode(), p.dunsCode(), p.companyName(), p.companyType(),
+                p.legalRep(), p.registeredAddress(), p.establishedDate(), p.businessTermEnd(), p.industryCode(), p.businessScope(),
+                p.taxpayerId(), p.companyPhone(), p.bankName(), p.bankAccount(), p.taxpayerType(), p.status(),
+                actor.userId(), actor.userId());
+        opLog.record(actor, "IAM_ORG", "tianquan", "ORG_CREATE", "SUCCESS",
+                Map.of("orgId", id, "code", p.code(), "name", p.name(), "orgForm", p.orgForm(), "isAccountingOrg", p.isAccountingOrg()));
+        return Map.of("id", id, "code", p.code(), "name", p.name());
     }
 
     @Override
     public Map<String, Object> updateOrganization(ActorContext actor, long id, Map<String, Object> body) {
-        String code = requireText(body, "code", "组织编码不能为空");
-        String name = requireText(body, "name", "组织名称不能为空");
-        jdbc.update("UPDATE tq_org SET parent_id = ?, region_id = ?, code = ?, name = ?, legal_rep = ?, credit_code = ?, contact_name = ?, contact_phone = ?, address = ?, status = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
-                toLong(body.get("parentId")), toLong(body.get("regionId")), code, name, str(body.get("legalRep")), str(body.get("creditCode")),
-                str(body.get("contactName")), str(body.get("contactPhone")), str(body.get("address")), strOrDefault(body.get("status"), "ACTIVE"),
+        OrgPayload p = parseAndValidateOrgPayload(body);
+        jdbc.update(
+                "UPDATE tq_org SET parent_id = ?, region_id = ?, code = ?, name = ?, short_name = ?, org_form = ?, description = ?, "
+                        + "is_accounting_org = ?, accounting_org_type = ?, country_code = ?, currency_code = ?, function_type_codes = ?, "
+                        + "admin_region_id = ?, admin_region_path = ?, contact_name = ?, contact_phone = ?, address = ?, postal_code = ?, fax = ?, email = ?, "
+                        + "id_type_code = ?, registration_no = ?, credit_code = ?, branch_code = ?, duns_code = ?, company_name = ?, company_type = ?, "
+                        + "legal_rep = ?, registered_address = ?, established_date = ?, business_term_end = ?, industry_code = ?, business_scope = ?, "
+                        + "taxpayer_id = ?, company_phone = ?, bank_name = ?, bank_account = ?, taxpayer_type = ?, status = ?, update_user = ?, update_time = CURRENT_TIMESTAMP "
+                        + "WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
+                p.parentId(), p.regionId(), p.code(), p.name(), p.shortName(), p.orgForm(), p.description(),
+                p.isAccountingOrg(), p.accountingOrgType(), p.countryCode(), p.currencyCode(), p.functionTypeCodesJson(),
+                p.adminRegionId(), p.adminRegionPathJson(), p.contactName(), p.contactPhone(), p.address(), p.postalCode(), p.fax(), p.email(),
+                p.idTypeCode(), p.registrationNo(), p.creditCode(), p.branchCode(), p.dunsCode(), p.companyName(), p.companyType(),
+                p.legalRep(), p.registeredAddress(), p.establishedDate(), p.businessTermEnd(), p.industryCode(), p.businessScope(),
+                p.taxpayerId(), p.companyPhone(), p.bankName(), p.bankAccount(), p.taxpayerType(), p.status(),
                 actor.userId(), id, actor.tenantId());
-        opLog.record(actor, "IAM_ORG", "tianquan", "ORG_UPDATE", "SUCCESS", Map.of("orgId", id, "name", name));
-        return Map.of("id", id, "code", code, "name", name);
+        opLog.record(actor, "IAM_ORG", "tianquan", "ORG_UPDATE", "SUCCESS",
+                Map.of("orgId", id, "code", p.code(), "name", p.name(), "orgForm", p.orgForm(), "isAccountingOrg", p.isAccountingOrg()));
+        return Map.of("id", id, "code", p.code(), "name", p.name());
     }
 
     @Override
