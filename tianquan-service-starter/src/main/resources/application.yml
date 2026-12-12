@@ -16,6 +16,10 @@ management:
 spring:
   application:
     name: tianquan-service
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 22MB
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tianquan?stringtype=unspecified}
     username: ${SPRING_DATASOURCE_USERNAME:tianquan}
@@ -30,3 +34,15 @@ spring:
 tianquan:
   flyway:
     enabled: ${TIANQUAN_FLYWAY_ENABLED:true}
+  s3:
+    enabled: ${TIANQUAN_S3_ENABLED:false}
+    endpoint: ${TIANQUAN_S3_ENDPOINT:https://s3.svc.internal.egon.top}
+    region: ${TIANQUAN_S3_REGION:us-east-1}
+    bucket: ${TIANQUAN_S3_BUCKET:business-files}
+    access-key-id: ${TIANQUAN_S3_ACCESS_KEY_ID:}
+    secret-access-key: ${TIANQUAN_S3_SECRET_ACCESS_KEY:}
+    ca-cert: ${TIANQUAN_S3_CA_CERT:/etc/stellar/trust/ca.crt}
+  tianshu:
+    db-url: ${TIANQUAN_TIANSHU_DB_URL:}
+    db-username: ${TIANQUAN_TIANSHU_DB_USERNAME:}
+    db-password: ${TIANQUAN_TIANSHU_DB_PASSWORD:}

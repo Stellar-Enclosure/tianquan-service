@@ -1,0 +1,133 @@
+package top.egon.cola.platform.tianquan.infrastructure.gateway;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
+import top.egon.cola.platform.tianquan.domain.gateway.TianshuCatalogGateway;
+import top.egon.cola.platform.tianquan.facade.ActorContext;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Syncs real business domains (ddc_biz_t0) and registered applications (ddc_app_t0)
+ * from Tianshu so Tianquan never relies on fabricated mock business applications.
+ */
+@Repository
+public class JdbcTianshuCatalogGateway implements TianshuCatalogGateway {
+
+    private static final Logger log = LoggerFactory.getLogger(JdbcTianshuCatalogGateway.class);
+    private static final Set<String> RETIRED_APPS = Set.of("tianquan-jianshen", "tianquan-shoubing", "tenant-ingress");
+    private static final Map<String, String> FRIENDLY_NAMES = Map.of(
+            "tianquan", "天权 · 身份与权限治理",
+            "tianshu",  "天枢 · 配置与注册中心",
+            "yuheng",   "玉衡 · API 网关",
+            "yaoguang", "瑶光 · 知识库与 Wiki",
+            "tianji",   "天机 · 流程编排",
+            "tianxuan", "天璇 · 动态线程池治理"
+    );
+
+    private final JdbcTemplate jdbc;
+    private final OperationLogGateway opLog;
+    private final String tianshuDbUrl;
+    private final String tianshuDbUser;
+    private final String tianshuDbPassword;
+
+    public JdbcTianshuCatalogGateway(
+            JdbcTemplate jdbc,
+            OperationLogGateway opLog,
+            @Value("${tianquan.tianshu.db-url:}") String tianshuDbUrl,
+            @Value("${tianquan.tianshu.db-username:}") String tianshuDbUser,
+            @Value("${tianquan.tianshu.db-password:}") String tianshuDbPassword
+    ) {
+        this.jdbc = jdbc;
+        this.opLog = opLog;
+        this.tianshuDbUrl = tianshuDbUrl;
+        this.tianshuDbUser = tianshuDbUser;
+        this.tianshuDbPassword = tianshuDbPassword;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void syncOnStartup() {
+        if (tianshuDbUrl == null || tianshuDbUrl.isBlank()) return;
+        try {
+            Map<String, Object> summary = doSync();
+            log.info("Synced real apps/domains from Tianshu on startup: {}", summary);
+        } catch (Exception e) {
+            log.warn("Tianshu startup sync skipped ({}): {}", tianshuDbUrl, e.getMessage());
+        }
+    }
+
+    @Override
+    public Map<String, Object> syncFromTianshu(ActorContext actor) {
+        actor.requireSuperAdmin();
+        Map<String, Object> summary = doSync();
+        opLog.record(actor, "CATALOG_SYNC", "tianquan", "SYNC_FROM_TIANSHU", "SUCCESS", summary);
+        return summary;
+    }
+
+    private Map<String, Object> doSync() {
+        if (tianshuDbUrl == null || tianshuDbUrl.isBlank()) {
+            List<Map<String, Object>> current = jdbc.queryForList("SELECT app_code, app_name, domain_name FROM tq_app ORDER BY sort_order, app_code");
+            return Map.of("source", "local_seeded", "syncedCount", current.size(), "apps", current);
+        }
+        List<Map<String, Object>> synced = new ArrayList<>();
+        try (Connection conn = DriverManager.getConnection(tianshuDbUrl, tianshuDbUser, tianshuDbPassword);
+             PreparedStatement ps = conn.prepareStatement(
+                     "SELECT a.app_code, a.app_name, COALESCE(b.biz_name, a.biz_code, 'xingyuan') AS domain_name "
+                             + "FROM ddc_app_t0 a "
+                             + "LEFT JOIN ddc_biz_t0 b ON b.biz_code = a.biz_code AND b.deleted_at IS NULL "
+                             + "WHERE a.deleted_at IS NULL AND a.enabled = TRUE ORDER BY a.id")) {
+            try (ResultSet rs = ps.executeQuery()) {
+                int sort = 10;
+                while (rs.next()) {
+                    String appCode = rs.getString("app_code");
+                    if (appCode == null || appCode.isBlank() || RETIRED_APPS.contains(appCode.toLowerCase())) {
+                        continue;
+                    }
+                    String rawName = rs.getString("app_name");
+                    String appName = FRIENDLY_NAMES.getOrDefault(appCode, (rawName == null || rawName.isBlank()) ? appCode : rawName);
+                    String domainName = rs.getString("domain_name");
+                    int updated = jdbc.update(
+                            "UPDATE tq_app SET app_name = ?, domain_name = ?, status = 'ACTIVE' WHERE app_code = ?",
+                            appName, domainName, appCode);
+                    if (updated == 0) {
+                        jdbc.update(
+                                "INSERT INTO tq_app (app_code, app_name, domain_name, default_path, status, sort_order) VALUES (?, ?, ?, ?, 'ACTIVE', ?)",
+                                appCode, appName, domainName, "/" + appCode, sort);
+                    }
+                    // Ensure an OAuth resource server entry also exists for each real registered app
+                    Integer rsCnt = jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM tq_oauth_resource_server WHERE code = ? AND deleted = FALSE",
+                            Integer.class, appCode);
+                    if (rsCnt == null || rsCnt == 0) {
+                        jdbc.update(
+                                "INSERT INTO tq_oauth_resource_server (code, name, audience, scopes, status, note) VALUES (?, ?, ?, ?, 'ACTIVE', '自动同步自天枢应用目录')",
+                                appCode, appName + " API", "https://control.stellar.k8s.internal.egon.top/" + appCode + "/api", appCode + ":read, " + appCode + ":write");
+                    }
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("appCode", appCode);
+                    item.put("appName", appName);
+                    item.put("domainName", domainName);
+                    synced.add(item);
+                    sort += 10;
+                }
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException("同步天枢应用与业务域失败: " + e.getMessage(), e);
+        }
+        return Map.of("source", "tianshu", "syncedCount", synced.size(), "apps", synced);
+    }
+}

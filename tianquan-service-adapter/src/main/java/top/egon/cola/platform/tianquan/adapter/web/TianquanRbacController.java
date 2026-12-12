@@ -72,7 +72,12 @@ public class TianquanRbacController {
         return TianquanApiResponse.ok(service.resolveOrgsByRegionTargets(actorResolver.requireActor(), targets));
     }
 
-    // Resource Catalog (full CRUD)
+    // Resource Catalog (full CRUD + live sync from Tianshu)
+    @PostMapping("/catalog/sync-tianshu")
+    public TianquanApiResponse<Map<String, Object>> syncFromTianshu() {
+        return TianquanApiResponse.ok(service.syncCatalogFromTianshu(actorResolver.requireActor()));
+    }
+
     @GetMapping("/catalog/apps")
     public TianquanApiResponse<List<Map<String, Object>>> listCatalogApps(
             @RequestParam(defaultValue = "false") boolean onlySubscribed) {

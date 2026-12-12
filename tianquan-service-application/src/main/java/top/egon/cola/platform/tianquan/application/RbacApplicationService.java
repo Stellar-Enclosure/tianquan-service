@@ -3,6 +3,7 @@ package top.egon.cola.platform.tianquan.application;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.egon.cola.platform.tianquan.domain.gateway.RbacGateway;
+import top.egon.cola.platform.tianquan.domain.gateway.TianshuCatalogGateway;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
 
 import java.util.List;
@@ -12,9 +13,16 @@ import java.util.Map;
 public class RbacApplicationService {
 
     private final RbacGateway rbacGateway;
+    private final TianshuCatalogGateway tianshuCatalogGateway;
 
-    public RbacApplicationService(RbacGateway rbacGateway) {
+    public RbacApplicationService(RbacGateway rbacGateway, TianshuCatalogGateway tianshuCatalogGateway) {
         this.rbacGateway = rbacGateway;
+        this.tianshuCatalogGateway = tianshuCatalogGateway;
+    }
+
+    @Transactional
+    public Map<String, Object> syncCatalogFromTianshu(ActorContext actor) {
+        return tianshuCatalogGateway.syncFromTianshu(actor);
     }
 
     @Transactional(readOnly = true)

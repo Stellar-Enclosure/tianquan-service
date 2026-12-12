@@ -407,63 +407,56 @@ CREATE INDEX IF NOT EXISTS idx_tq_oplog_query ON tq_operation_log (tenant_id, bi
 CREATE INDEX IF NOT EXISTS idx_tq_oplog_staff ON tq_operation_log (staff_id, org_id);
 
 -- ============================================================================
--- PART 5: 预置基础数据 (租户 / 应用与全量资源目录 / 预置角色与授权 / OAuth2 / 初始管理员)
+-- PART 5: 初始预置数据（仅真实已上线星垣平台应用与最小启动账号，零伪造会话/日志/业务数据）
 -- ============================================================================
 
 -- 5.1 租户（统一走 subscribed_apps，control 无代码层特殊化）
 INSERT INTO tq_tenant (id, code, name, domain, subscribed_apps, contact_name, contact_phone, status, note) VALUES
 (1, 'control', '平台治理中心 (Control)', 'control.stellar.k8s.internal.egon.top',
- '["tianquan","tianshu","yuheng","yaoguang","tianji","tianxuan","hr","expense","crm"]',
- '平台运维组', '+8613800000001', 'ACTIVE', '平台总控与全应用运营租户'),
-(2, 'test1', '星辰科技 (test1)', 'test1.stellar.k8s.internal.egon.top',
- '["tianquan","hr","expense"]',
- '王总监', '+8613800000002', 'ACTIVE', '企业试点租户 1（已开通天权、HR、费控）'),
-(3, 'test2', '远航实业 (test2)', 'test2.stellar.k8s.internal.egon.top',
- '["tianquan","expense"]',
- '赵经理', '+8613800000009', 'ACTIVE', '企业试点租户 2（已开通天权、费控）')
+ '["tianquan","tianshu","yuheng","yaoguang","tianji","tianxuan"]',
+ '平台运维组', '+8613800000001', 'ACTIVE', '平台总控租户（开通全部已注册星垣应用）'),
+(2, 'test1', '测试企业一 (test1)', 'test1.stellar.k8s.internal.egon.top',
+ '["tianquan","tianshu","yuheng","yaoguang","tianxuan"]',
+ '租户管理员', '+8613800000002', 'ACTIVE', '测试租户 1'),
+(3, 'test2', '测试企业二 (test2)', 'test2.stellar.k8s.internal.egon.top',
+ '["tianquan","tianshu"]',
+ '租户管理员', '+8613800000009', 'ACTIVE', '测试租户 2')
 ON CONFLICT DO NOTHING;
 
--- 5.2 注册应用目录 (9 大应用)
+-- 5.2 注册应用目录（与天枢 xingyuan 业务域真实已上线应用对齐；运行时自动同步天枢新增业务域与应用）
 INSERT INTO tq_app (app_code, app_name, domain_name, default_path, status, sort_order) VALUES
-('tianquan', '天权 · 组织与身份', '身份与权限', '/iam/staffs', 'ACTIVE', 10),
-('tianshu',  '天枢 · 配置中心',   '平台治理',   '/registry',   'ACTIVE', 20),
-('yuheng',   '玉衡 · API 网关',   '平台治理',   '/dashboard',  'ACTIVE', 30),
-('yaoguang', '瑶光 · 知识库与 Wiki', '知识与协作', '/knowledge', 'ACTIVE', 40),
-('tianji',   '天机 · 流程编排',   '平台治理',   '/process-definitions', 'ACTIVE', 50),
-('tianxuan', '天璇 · 运行治理',   '平台治理',   '/dtp',        'ACTIVE', 60),
-('hr',       'HR · 人力资源系统', '企业业务',   '/hr/onboarding', 'ACTIVE', 70),
-('expense',  '费控 · 报销管理系统', '企业业务', '/expenses',   'ACTIVE', 80),
-('crm',      'CRM · 客户管理系统', '企业业务',  '/crm/customers', 'ACTIVE', 90)
+('tianquan', '天权 · 身份与权限治理', 'xingyuan', '/iam/staffs',           'ACTIVE', 10),
+('tianshu',  '天枢 · 配置与注册中心', 'xingyuan', '/registry',             'ACTIVE', 20),
+('yuheng',   '玉衡 · API 网关',       'xingyuan', '/dashboard',            'ACTIVE', 30),
+('yaoguang', '瑶光 · 知识库与 Wiki',  'xingyuan', '/knowledge',            'ACTIVE', 40),
+('tianji',   '天机 · 流程编排',       'xingyuan', '/process-definitions',  'ACTIVE', 50),
+('tianxuan', '天璇 · 动态线程池治理', 'xingyuan', '/workbench',            'ACTIVE', 60)
 ON CONFLICT DO NOTHING;
 
--- 5.3 页面资源目录 (目录 / 授权[角色与权限+资源目录] / 身份与安全 / 日志 + 其他 8 大应用)
+-- 5.3 页面资源目录（仅真实已上线 6 大应用）
 INSERT INTO tq_resource_menu (id, app_code, group_name, code, name, route, super_only, sort_order) VALUES
 -- 天权 (14 页)
-(101, 'tianquan', '目录',       'tianquan.page.tenants',          '租户管理',       '/iam/tenants',                TRUE,  10),
-(102, 'tianquan', '目录',       'tianquan.page.regions',          '监管区划',       '/iam/regions',                FALSE, 20),
-(103, 'tianquan', '目录',       'tianquan.page.orgs',             '组织管理',       '/iam/organizations',          FALSE, 30),
-(104, 'tianquan', '目录',       'tianquan.page.depts',            '部门管理',       '/iam/departments',            FALSE, 40),
-(105, 'tianquan', '目录',       'tianquan.page.positions',        '岗位管理',       '/iam/positions',              FALSE, 50),
-(106, 'tianquan', '目录',       'tianquan.page.staffs',           '职员管理',       '/iam/staffs',                 FALSE, 60),
-(107, 'tianquan', '目录',       'tianquan.page.users',            '用户管理',       '/iam/users',                  FALSE, 70),
-(108, 'tianquan', '授权',       'tianquan.page.roles',            '角色与权限',     '/iam/roles',                  FALSE, 80),
-(109, 'tianquan', '授权',       'tianquan.page.catalog',          '资源目录',       '/iam/catalog/apps',           TRUE,  90),
-(110, 'tianquan', '身份与安全', 'tianquan.page.oauth.clients',    'OAuth 客户端',   '/iam/oauth/clients',          FALSE, 100),
-(111, 'tianquan', '身份与安全', 'tianquan.page.oauth.servers',    '资源服务器',     '/iam/oauth/resource-servers', TRUE,  110),
-(112, 'tianquan', '身份与安全', 'tianquan.page.security.sessions','登录设备与会话', '/iam/security/sessions',      FALSE, 120),
-(113, 'tianquan', '身份与安全', 'tianquan.page.security.keys',    '签名密钥',       '/iam/security/keys',          TRUE,  130),
-(114, 'tianquan', '日志',       'tianquan.page.oplogs',           '操作日志',       '/iam/operation-logs',         FALSE, 140),
--- 业务与平台应用
-(201, 'hr',       '人事业务',   'hr.page.onboarding',             '入转调离管理',   '/hr/onboarding',              FALSE, 10),
-(202, 'hr',       '人事业务',   'hr.page.contracts',              '劳动合同档案',   '/hr/contracts',               FALSE, 20),
-(301, 'expense',  '费用报销',   'expense.page.claims',            '报销单管理',     '/expenses',                   FALSE, 10),
-(401, 'crm',      '客户经营',   'crm.page.customers',             '客户公海与线索', '/crm/customers',              FALSE, 10),
-(501, 'tianshu',  '运行态',     'tianshu.page.registry',          '服务注册中心',   '/registry',                   FALSE, 10),
-(502, 'tianshu',  '配置管理',   'tianshu.page.configs',           '配置项管理',     '/configs',                    FALSE, 20),
-(601, 'yuheng',   '网关治理',   'yuheng.page.dashboard',          '网关总览与接口目录', '/dashboard',              FALSE, 10),
-(701, 'yaoguang', '企业知识',   'yaoguang.page.knowledge',        '知识库文档',     '/knowledge',                  FALSE, 10),
-(801, 'tianji',   '编排设计',   'tianji.page.defs',               '流程设计与实例', '/process-definitions',        FALSE, 10),
-(901, 'tianxuan', '运行治理',   'tianxuan.page.dtp',              '动态线程池工作台', '/dtp',                      FALSE, 10)
+(101, 'tianquan', '目录',       'tianquan.page.tenants',          '租户管理',         '/iam/tenants',                TRUE,  10),
+(102, 'tianquan', '目录',       'tianquan.page.regions',          '监管区划',         '/iam/regions',                FALSE, 20),
+(103, 'tianquan', '目录',       'tianquan.page.orgs',             '组织管理',         '/iam/organizations',          FALSE, 30),
+(104, 'tianquan', '目录',       'tianquan.page.depts',            '部门管理',         '/iam/departments',            FALSE, 40),
+(105, 'tianquan', '目录',       'tianquan.page.positions',        '岗位管理',         '/iam/positions',              FALSE, 50),
+(106, 'tianquan', '目录',       'tianquan.page.staffs',           '职员管理',         '/iam/staffs',                 FALSE, 60),
+(107, 'tianquan', '目录',       'tianquan.page.users',            '用户管理',         '/iam/users',                  FALSE, 70),
+(108, 'tianquan', '授权',       'tianquan.page.roles',            '角色与权限',       '/iam/roles',                  FALSE, 80),
+(109, 'tianquan', '授权',       'tianquan.page.catalog',          '资源目录',         '/iam/catalog/apps',           TRUE,  90),
+(110, 'tianquan', '身份与安全', 'tianquan.page.oauth.clients',    'OAuth 客户端',     '/iam/oauth/clients',          FALSE, 100),
+(111, 'tianquan', '身份与安全', 'tianquan.page.oauth.servers',    '资源服务器',       '/iam/oauth/resource-servers', TRUE,  110),
+(112, 'tianquan', '身份与安全', 'tianquan.page.security.sessions','登录设备与会话',   '/iam/security/sessions',      FALSE, 120),
+(113, 'tianquan', '身份与安全', 'tianquan.page.security.keys',    '签名密钥',         '/iam/security/keys',          TRUE,  130),
+(114, 'tianquan', '日志',       'tianquan.page.oplogs',           '操作日志',         '/iam/operation-logs',         FALSE, 140),
+-- 其他已上线平台应用
+(501, 'tianshu',  '运行态',     'tianshu.page.registry',          '服务注册中心',     '/registry',                   FALSE, 10),
+(502, 'tianshu',  '配置管理',   'tianshu.page.configs',           '配置项管理',       '/configs',                    FALSE, 20),
+(601, 'yuheng',   '网关治理',   'yuheng.page.dashboard',          '网关总览与接口目录','/dashboard',                 FALSE, 10),
+(701, 'yaoguang', '企业知识',   'yaoguang.page.knowledge',        '知识库文档',       '/knowledge',                  FALSE, 10),
+(801, 'tianji',   '编排设计',   'tianji.page.defs',               '流程设计与实例',   '/process-definitions',        FALSE, 10),
+(901, 'tianxuan', '运行治理',   'tianxuan.page.dtp',              '动态线程池工作台', '/workbench',                  FALSE, 10)
 ON CONFLICT DO NOTHING;
 
 -- 5.4 页面操作/编辑按钮资源（无独立查询按钮，有页面权限即拥有查询权限）
@@ -504,18 +497,6 @@ INSERT INTO tq_resource_action (id, menu_id, code, name) VALUES
 (1131, 113, 'security:jwks:rotate',   '轮转主签名密钥'),
 (1132, 113, 'security:jwks:revoke',   '吊销历史密钥'),
 (1141, 114, 'oplog:export',           '导出操作日志'),
-(2011, 201, 'hr:onboard:create',      '发起入转调离'),
-(2012, 201, 'hr:onboard:edit',        '编辑单据'),
-(2013, 201, 'hr:onboard:approve',     '审批通过 / 驳回'),
-(2021, 202, 'hr:contract:sign',       '发起续签 / 变更'),
-(2022, 202, 'hr:contract:terminate',  '终止合同'),
-(3011, 301, 'expense:submit',         '新建 / 提交报销单'),
-(3012, 301, 'expense:edit',           '修改报销单'),
-(3013, 301, 'expense:approve',        '审批报销单'),
-(3014, 301, 'expense:pay',            '财务打款'),
-(4011, 401, 'crm:customer:create',    '新建客户线索'),
-(4012, 401, 'crm:customer:edit',      '编辑客户资料'),
-(4013, 401, 'crm:customer:assign',    '分配跟进人'),
 (5011, 501, 'tianshu:registry:sync',  '手动同步 K8s 实例'),
 (5021, 502, 'tianshu:config:edit',    '新增 / 编辑配置项'),
 (5022, 502, 'tianshu:config:publish', '发布配置项'),
@@ -530,7 +511,6 @@ ON CONFLICT DO NOTHING;
 
 -- 5.5 全部业务字段资源（含普通字段与敏感字段）
 INSERT INTO tq_resource_field (id, menu_id, field_key, name, sensitive, default_access) VALUES
--- 租户
 (10101, 101, 'tenant.name',            '租户名称', FALSE, 'WRITABLE'),
 (10102, 101, 'tenant.code',            '租户编码', FALSE, 'READONLY'),
 (10103, 101, 'tenant.domain',          '访问域名', FALSE, 'WRITABLE'),
@@ -538,12 +518,10 @@ INSERT INTO tq_resource_field (id, menu_id, field_key, name, sensitive, default_
 (10105, 101, 'tenant.contactName',     '联系人',   FALSE, 'WRITABLE'),
 (10106, 101, 'tenant.contactPhone',    '联系电话', TRUE,  'MASKED'),
 (10107, 101, 'tenant.status',          '租户状态', FALSE, 'READONLY'),
--- 区划
 (10201, 102, 'region.name',            '区划名称', FALSE, 'WRITABLE'),
 (10202, 102, 'region.code',            '区划编码', FALSE, 'WRITABLE'),
 (10203, 102, 'region.levelNo',         '监管层级', FALSE, 'READONLY'),
 (10204, 102, 'region.parentId',        '上级区划', FALSE, 'WRITABLE'),
--- 组织
 (10301, 103, 'org.name',               '组织名称', FALSE, 'WRITABLE'),
 (10302, 103, 'org.code',               '组织编码', FALSE, 'WRITABLE'),
 (10303, 103, 'org.regionId',           '所属监管区划', FALSE, 'WRITABLE'),
@@ -553,19 +531,16 @@ INSERT INTO tq_resource_field (id, menu_id, field_key, name, sensitive, default_
 (10307, 103, 'org.contactPhone',       '联系电话', TRUE,  'MASKED'),
 (10308, 103, 'org.address',            '注册地址', FALSE, 'WRITABLE'),
 (10309, 103, 'org.status',             '组织状态', FALSE, 'READONLY'),
--- 部门
 (10401, 104, 'dept.name',              '部门名称', FALSE, 'WRITABLE'),
 (10402, 104, 'dept.code',              '部门编码', FALSE, 'WRITABLE'),
 (10403, 104, 'dept.orgId',             '归属组织', FALSE, 'READONLY'),
 (10404, 104, 'dept.parentId',          '上级部门', FALSE, 'WRITABLE'),
 (10405, 104, 'dept.managerStaffId',    '部门负责人', FALSE, 'WRITABLE'),
--- 岗位
 (10501, 105, 'position.name',          '岗位名称', FALSE, 'WRITABLE'),
 (10502, 105, 'position.code',          '岗位编码', FALSE, 'WRITABLE'),
 (10503, 105, 'position.sequence',      '岗位序列（基本/管理）', FALSE, 'WRITABLE'),
 (10504, 105, 'position.grade',         '标准职级（P1-P9/M1-M9）', FALSE, 'WRITABLE'),
 (10505, 105, 'position.deptId',        '所属部门', FALSE, 'WRITABLE'),
--- 职员
 (10601, 106, 'staff.empNo',            '工号',     FALSE, 'READONLY'),
 (10602, 106, 'staff.name',             '职员姓名', FALSE, 'WRITABLE'),
 (10603, 106, 'staff.orgId',            '主组织',   FALSE, 'WRITABLE'),
@@ -578,7 +553,6 @@ INSERT INTO tq_resource_field (id, menu_id, field_key, name, sensitive, default_
 (10610, 106, 'staff.workExperiences',  '就业经历与附件', TRUE, 'MASKED'),
 (10611, 106, 'staff.educationExperiences', '学习经历与附件', TRUE, 'MASKED'),
 (10612, 106, 'staff.resumes',          '个人简历附件', TRUE, 'HIDDEN'),
--- 用户
 (10701, 107, 'user.username',          '登录账号', FALSE, 'READONLY'),
 (10702, 107, 'user.realName',          '真实姓名', FALSE, 'WRITABLE'),
 (10703, 107, 'user.avatarUrl',         '用户头像', FALSE, 'WRITABLE'),
@@ -588,7 +562,6 @@ INSERT INTO tq_resource_field (id, menu_id, field_key, name, sensitive, default_
 (10707, 107, 'user.mobile',            '手机号',   TRUE,  'MASKED'),
 (10708, 107, 'user.identityDocs',      '国籍与法定证件（身份证/护照/驾照/照片）', TRUE, 'HIDDEN'),
 (10709, 107, 'user.bankCards',         '银行卡号及照片', TRUE, 'HIDDEN'),
--- 角色 / 目录 / OAuth / 日志
 (10801, 108, 'role.name',              '角色名称', FALSE, 'WRITABLE'),
 (10802, 108, 'role.code',              '角色编码', FALSE, 'READONLY'),
 (10803, 108, 'role.note',              '职责说明', FALSE, 'WRITABLE'),
@@ -599,45 +572,31 @@ INSERT INTO tq_resource_field (id, menu_id, field_key, name, sensitive, default_
 (11201, 112, 'session.ipAddress',      '来源 IP',  TRUE,  'READONLY'),
 (11301, 113, 'jwks.kid',               'Key ID',   FALSE, 'READONLY'),
 (11401, 114, 'opLog.summary',          'JSON 摘要详情', TRUE, 'READONLY'),
--- 业务应用字段
-(20101, 201, 'hr.staffName',           '职员姓名', FALSE, 'READONLY'),
-(20102, 201, 'hr.offerSalary',         '定薪金额', TRUE,  'HIDDEN'),
-(30101, 301, 'expense.amount',         '报销金额', FALSE, 'WRITABLE'),
-(30102, 301, 'expense.payBankCard',    '收款银行卡号', TRUE, 'MASKED'),
-(40101, 401, 'crm.contactPhone',       '客户决策人电话', TRUE, 'MASKED'),
 (50201, 502, 'config.secretValue',     '加密配置值', TRUE, 'MASKED')
 ON CONFLICT DO NOTHING;
 
--- 5.6 预置角色组 (-1=平台系统 / 0=系统预置 / >0=租户自定义)
+-- 5.6 预置角色组 (-1=平台系统 / 0=系统预置)
 INSERT INTO tq_role_group (id, tenant_id, code, name, note) VALUES
-(1, -1, 'SYS_CORE',       '平台系统组',   '仅系统超级管理员可见'),
-(2,  0, 'BUILTIN_PRESET', '系统预置组',   '随租户已开通应用自动提供的预置角色'),
-(3,  2, 'T1_BIZ',         '人事与财务组', 'test1 企业自定义角色组'),
-(4,  3, 'T2_BIZ',         '业务运营组',   'test2 企业自定义角色组')
+(1, -1, 'SYS_CORE',       '平台系统组', '仅系统超级管理员可见'),
+(2,  0, 'BUILTIN_PRESET', '系统预置组', '随租户已开通应用自动提供的预置角色')
 ON CONFLICT DO NOTHING;
 
--- 5.7 预置角色（12 个平台/系统内置角色 + 3 个示范租户角色）
+-- 5.7 预置角色（仅 9 个真实平台/应用内置角色，零伪造演示角色）
 INSERT INTO tq_role (id, tenant_id, group_id, app_code, code, name, is_platform_admin, status, note) VALUES
-(1,  -1, 1, 'tianquan', 'SYSTEM_SUPER_ADMIN', '系统超级管理员',     TRUE,  'ACTIVE', '按 RBAC3 继承全部应用管理员权限（对普通业务租户不可见）'),
-(2,   0, 2, 'tianquan', 'TENANT_ADMIN',       '租户管理员',         FALSE, 'ACTIVE', '管理本企业组织架构、职员、用户、角色与本租户 OAuth/会话，在 control 修改对全企业生效'),
-(3,   0, 1, 'tianquan', 'TIANQUAN_ADMIN',     '天权应用管理员',     TRUE,  'ACTIVE', '天权全量治理模板（含租户、资源目录、资源服务器与签名密钥）'),
-(4,   0, 2, 'tianshu',  'TIANSHU_ADMIN',      '天枢应用管理员',     FALSE, 'ACTIVE', '配置中心与应用注册管理'),
-(5,   0, 2, 'yuheng',   'YUHENG_ADMIN',       '玉衡应用管理员',     FALSE, 'ACTIVE', 'API 网关与模型渠道管理'),
-(6,   0, 2, 'yaoguang', 'YAOGUANG_ADMIN',     '瑶光应用管理员',     FALSE, 'ACTIVE', '企业知识库与 Wiki 管理'),
-(7,   0, 2, 'tianji',   'TIANJI_ADMIN',       '天机应用管理员',     FALSE, 'ACTIVE', '流程编排与运行监控管理'),
-(8,   0, 2, 'tianxuan', 'TIANXUAN_ADMIN',     '天璇应用管理员',     FALSE, 'ACTIVE', '动态线程池与运行治理管理'),
-(9,   0, 2, 'hr',       'HR_APP_ADMIN',       'HR 应用管理员',      FALSE, 'ACTIVE', 'HR 人力资源系统全部权限'),
-(10,  0, 2, 'expense',  'EXPENSE_APP_ADMIN',  '费控报销应用管理员', FALSE, 'ACTIVE', '费控报销系统全部权限'),
-(11,  0, 2, 'crm',      'CRM_APP_ADMIN',      'CRM 应用管理员',     FALSE, 'ACTIVE', 'CRM 客户管理系统全部权限'),
-(12,  0, 2, 'tianquan', 'AUDIT_READONLY',     '合规审计员',         FALSE, 'ACTIVE', '只读查看操作日志'),
-(13,  2, 3, 'hr',       'T1_EAST_HR',         '华东人事专员',       FALSE, 'ACTIVE', '管理华东区（上海市区划关联组织）的职员与人事单据'),
-(14,  2, 3, 'expense',  'T1_DEPT_APPROVER',   '部门报销审核员',     FALSE, 'ACTIVE', '审核本部门及下级部门的费用报销单'),
-(15,  3, 4, 'expense',  'T2_EXP_CLERK',       'test2 费用专员',     FALSE, 'ACTIVE', 'test2 企业自定义角色')
+(1,  -1, 1, 'tianquan', 'SYSTEM_SUPER_ADMIN', '系统超级管理员', TRUE,  'ACTIVE', '按 RBAC3 继承全部应用管理员权限（对普通业务租户不可见）'),
+(2,   0, 2, 'tianquan', 'TENANT_ADMIN',       '租户管理员',     FALSE, 'ACTIVE', '管理本企业组织架构、职员、用户、角色与本租户 OAuth/会话，在 control 修改对全企业生效'),
+(3,   0, 1, 'tianquan', 'TIANQUAN_ADMIN',     '天权应用管理员', TRUE,  'ACTIVE', '天权全量治理模板（含租户、资源目录、资源服务器与签名密钥）'),
+(4,   0, 2, 'tianshu',  'TIANSHU_ADMIN',      '天枢应用管理员', FALSE, 'ACTIVE', '配置中心与应用注册管理'),
+(5,   0, 2, 'yuheng',   'YUHENG_ADMIN',       '玉衡应用管理员', FALSE, 'ACTIVE', 'API 网关与模型渠道管理'),
+(6,   0, 2, 'yaoguang', 'YAOGUANG_ADMIN',     '瑶光应用管理员', FALSE, 'ACTIVE', '企业知识库与 Wiki 管理'),
+(7,   0, 2, 'tianji',   'TIANJI_ADMIN',       '天机应用管理员', FALSE, 'ACTIVE', '流程编排与运行监控管理'),
+(8,   0, 2, 'tianxuan', 'TIANXUAN_ADMIN',     '天璇应用管理员', FALSE, 'ACTIVE', '动态线程池与运行治理管理'),
+(12,  0, 2, 'tianquan', 'AUDIT_READONLY',     '合规审计员',     FALSE, 'ACTIVE', '只读查看操作日志')
 ON CONFLICT DO NOTHING;
 
--- RBAC3 角色继承：SYSTEM_SUPER_ADMIN 继承全部 9 大应用管理员
+-- RBAC3 角色继承：SYSTEM_SUPER_ADMIN 继承全部 6 个已上线应用管理员
 INSERT INTO tq_role_inheritance (role_id, parent_role_id) VALUES
-(1, 3), (1, 4), (1, 5), (1, 6), (1, 7), (1, 8), (1, 9), (1, 10), (1, 11)
+(1, 3), (1, 4), (1, 5), (1, 6), (1, 7), (1, 8)
 ON CONFLICT DO NOTHING;
 
 -- RBAC3 互斥角色约束：系统超级管理员 与 合规审计员 互斥
@@ -647,35 +606,23 @@ ON CONFLICT DO NOTHING;
 
 -- 5.8 预置角色页面权限 (Page = 页面访问 + 查询权限)
 INSERT INTO tq_role_menu_grant (role_id, menu_id, data_scope, scope_targets) VALUES
--- TIANQUAN_ADMIN (全部 14 页)
 (3, 101, 'ALL', '[]'), (3, 102, 'ALL', '[]'), (3, 103, 'ALL', '[]'), (3, 104, 'ALL', '[]'),
 (3, 105, 'ALL', '[]'), (3, 106, 'ALL', '[]'), (3, 107, 'ALL', '[]'), (3, 108, 'ALL', '[]'),
 (3, 109, 'ALL', '[]'), (3, 110, 'ALL', '[]'), (3, 111, 'ALL', '[]'), (3, 112, 'ALL', '[]'),
 (3, 113, 'ALL', '[]'), (3, 114, 'ALL', '[]'),
--- TENANT_ADMIN (本租户可见 10 页，不含租户管理/资源目录/资源服务器/签名密钥)
 (2, 102, 'ALL', '[]'), (2, 103, 'ALL', '[]'), (2, 104, 'ALL', '[]'), (2, 105, 'ALL', '[]'),
 (2, 106, 'ALL', '[]'), (2, 107, 'ALL', '[]'), (2, 108, 'ALL', '[]'), (2, 110, 'ALL', '[]'),
 (2, 112, 'ALL', '[]'), (2, 114, 'ALL', '[]'),
--- 各应用管理员
 (4, 501, 'ALL', '[]'), (4, 502, 'ALL', '[]'),
 (5, 601, 'ALL', '[]'),
 (6, 701, 'ALL', '[]'),
 (7, 801, 'ALL', '[]'),
 (8, 901, 'ALL', '[]'),
-(9, 201, 'ALL', '[]'), (9, 202, 'ALL', '[]'),
-(10, 301, 'ALL', '[]'),
-(11, 401, 'ALL', '[]'),
-(12, 114, 'ALL', '[]'),
--- 示范自定义角色
-(13, 106, 'REGION', '[{"type":"REGION","id":201,"includeSub":true}]'),
-(13, 201, 'REGION', '[{"type":"REGION","id":201,"includeSub":true}]'),
-(14, 301, 'DEPT_AND_SUB', '[]'),
-(15, 301, 'SELF', '[]')
+(12, 114, 'ALL', '[]')
 ON CONFLICT DO NOTHING;
 
 -- 5.9 预置角色操作按钮权限（严格 <= 页面查询范围）
 INSERT INTO tq_role_action_grant (role_id, action_id, data_scope, scope_targets) VALUES
--- TIANQUAN_ADMIN
 (3, 1011, 'FOLLOW_PAGE', '[]'), (3, 1012, 'FOLLOW_PAGE', '[]'), (3, 1013, 'FOLLOW_PAGE', '[]'),
 (3, 1021, 'FOLLOW_PAGE', '[]'), (3, 1022, 'FOLLOW_PAGE', '[]'), (3, 1023, 'FOLLOW_PAGE', '[]'), (3, 1024, 'FOLLOW_PAGE', '[]'),
 (3, 1031, 'FOLLOW_PAGE', '[]'), (3, 1032, 'FOLLOW_PAGE', '[]'), (3, 1033, 'FOLLOW_PAGE', '[]'),
@@ -688,7 +635,6 @@ INSERT INTO tq_role_action_grant (role_id, action_id, data_scope, scope_targets)
 (3, 1101, 'FOLLOW_PAGE', '[]'), (3, 1102, 'FOLLOW_PAGE', '[]'), (3, 1103, 'FOLLOW_PAGE', '[]'), (3, 1104, 'FOLLOW_PAGE', '[]'),
 (3, 1111, 'FOLLOW_PAGE', '[]'), (3, 1121, 'FOLLOW_PAGE', '[]'),
 (3, 1131, 'FOLLOW_PAGE', '[]'), (3, 1132, 'FOLLOW_PAGE', '[]'), (3, 1141, 'FOLLOW_PAGE', '[]'),
--- TENANT_ADMIN
 (2, 1021, 'FOLLOW_PAGE', '[]'), (2, 1022, 'FOLLOW_PAGE', '[]'), (2, 1023, 'FOLLOW_PAGE', '[]'), (2, 1024, 'FOLLOW_PAGE', '[]'),
 (2, 1031, 'FOLLOW_PAGE', '[]'), (2, 1032, 'FOLLOW_PAGE', '[]'), (2, 1033, 'FOLLOW_PAGE', '[]'),
 (2, 1041, 'FOLLOW_PAGE', '[]'), (2, 1042, 'FOLLOW_PAGE', '[]'), (2, 1043, 'FOLLOW_PAGE', '[]'),
@@ -698,31 +644,21 @@ INSERT INTO tq_role_action_grant (role_id, action_id, data_scope, scope_targets)
 (2, 1081, 'FOLLOW_PAGE', '[]'), (2, 1082, 'FOLLOW_PAGE', '[]'),
 (2, 1101, 'FOLLOW_PAGE', '[]'), (2, 1102, 'FOLLOW_PAGE', '[]'), (2, 1104, 'FOLLOW_PAGE', '[]'),
 (2, 1121, 'FOLLOW_PAGE', '[]'), (2, 1141, 'FOLLOW_PAGE', '[]'),
--- 应用管理员
 (4, 5011, 'FOLLOW_PAGE', '[]'), (4, 5021, 'FOLLOW_PAGE', '[]'), (4, 5022, 'FOLLOW_PAGE', '[]'),
 (5, 6011, 'FOLLOW_PAGE', '[]'),
 (6, 7011, 'FOLLOW_PAGE', '[]'), (6, 7012, 'FOLLOW_PAGE', '[]'),
 (7, 8011, 'FOLLOW_PAGE', '[]'), (7, 8012, 'FOLLOW_PAGE', '[]'),
-(8, 9011, 'FOLLOW_PAGE', '[]'), (8, 9012, 'FOLLOW_PAGE', '[]'),
-(9, 2011, 'FOLLOW_PAGE', '[]'), (9, 2012, 'FOLLOW_PAGE', '[]'), (9, 2013, 'FOLLOW_PAGE', '[]'), (9, 2021, 'FOLLOW_PAGE', '[]'), (9, 2022, 'FOLLOW_PAGE', '[]'),
-(10, 3011, 'FOLLOW_PAGE', '[]'), (10, 3012, 'FOLLOW_PAGE', '[]'), (10, 3013, 'FOLLOW_PAGE', '[]'), (10, 3014, 'FOLLOW_PAGE', '[]'),
-(11, 4011, 'FOLLOW_PAGE', '[]'), (11, 4012, 'FOLLOW_PAGE', '[]'), (11, 4013, 'FOLLOW_PAGE', '[]'),
--- 示范自定义角色（演示按钮范围 <= 页面范围）
-(13, 1062, 'FOLLOW_PAGE', '[]'), (13, 2011, 'FOLLOW_PAGE', '[]'),
-(14, 3013, 'DEPT', '[]'),
-(15, 3011, 'FOLLOW_PAGE', '[]')
+(8, 9011, 'FOLLOW_PAGE', '[]'), (8, 9012, 'FOLLOW_PAGE', '[]')
 ON CONFLICT DO NOTHING;
 
 -- 5.10 预置字段权限
 INSERT INTO tq_role_field_grant (role_id, field_id, access_level) VALUES
 (3, 10610, 'WRITABLE'), (3, 10611, 'WRITABLE'), (3, 10612, 'WRITABLE'), (3, 10707, 'WRITABLE'), (3, 10708, 'WRITABLE'), (3, 10709, 'WRITABLE'),
 (2, 10610, 'WRITABLE'), (2, 10611, 'WRITABLE'), (2, 10612, 'WRITABLE'), (2, 10707, 'READONLY'), (2, 10708, 'MASKED'),   (2, 10709, 'READONLY'),
-(9, 20102, 'WRITABLE'), (10, 30102, 'READONLY'), (11, 40101, 'WRITABLE'), (4, 50201, 'WRITABLE'),
-(13, 10610, 'WRITABLE'), (13, 10612, 'READONLY'), (13, 20102, 'MASKED'),
-(14, 30102, 'MASKED')
+(4, 50201, 'WRITABLE')
 ON CONFLICT DO NOTHING;
 
--- 5.11 预置监管区划层级、区划树、组织、部门、岗位、工号规则
+-- 5.11 预置最小启动骨架（区划层级、根组织、根部门、初始岗位、工号规则）
 INSERT INTO tq_region_level (id, tenant_id, level_no, level_name) VALUES
 (1, 1, 1, '省 / 直辖市'), (2, 1, 2, '地级市'), (3, 1, 3, '区 / 县'),
 (4, 2, 1, '省 / 直辖市'), (5, 2, 2, '地级市'), (6, 2, 3, '区 / 县'),
@@ -730,138 +666,112 @@ INSERT INTO tq_region_level (id, tenant_id, level_no, level_name) VALUES
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tq_region (id, tenant_id, parent_id, code, name, level_no, sort_order, status) VALUES
-(101, 1, NULL, 'CN-SH',    '上海市',   1, 10, 'ACTIVE'),
-(102, 1, 101,  'CN-SH-PD', '浦东新区', 2, 11, 'ACTIVE'),
-(103, 1, NULL, 'CN-BJ',    '北京市',   1, 20, 'ACTIVE'),
-(201, 2, NULL, 'CN-SH',    '上海市',   1, 10, 'ACTIVE'),
-(202, 2, 201,  'CN-SH-PD', '浦东新区', 2, 11, 'ACTIVE'),
-(203, 2, NULL, 'CN-ZJ',    '浙江省',   1, 20, 'ACTIVE'),
-(204, 2, 203,  'CN-ZJ-HZ', '杭州市',   2, 21, 'ACTIVE')
+(101, 1, NULL, 'CN-SH', '上海市', 1, 10, 'ACTIVE'),
+(201, 2, NULL, 'CN-SH', '上海市', 1, 10, 'ACTIVE')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tq_org (id, tenant_id, parent_id, region_id, code, name, legal_rep, credit_code, contact_name, contact_phone, address, status) VALUES
-(101, 1, NULL, 101, 'CTRL-HQ', '星垣平台总部',       '林致远', '91310000MA1FL00001', '陈明', '+8613800000001', '上海市浦东新区张江科学城 88 号', 'ACTIVE'),
-(201, 2, NULL, 201, 'T1-HQ',   '星辰科技集团总部',   '王建国', '91310115MA1K999001', '王总监', '+8613800000002', '上海市浦东新区世纪大道 100 号', 'ACTIVE'),
-(202, 2, 201,  204, 'T1-HZ',   '星辰科技杭州分公司', '周敏',   '91330100MA2K888002', '周经理', '+8613800000022', '杭州市余杭区梦想小镇 16 号', 'ACTIVE'),
-(301, 3, NULL, NULL,'T2-HQ',   '远航实业有限公司',   '赵启明', '91320100MA3K777003', '赵经理', '+8613800000009', '南京市建邺区金融城 6 号', 'ACTIVE')
+(101, 1, NULL, 101, 'CTRL-HQ', '星垣平台总部',   '平台负责人', '91310000MA1FL00001', '平台运维组', '+8613800000001', '上海市浦东新区', 'ACTIVE'),
+(201, 2, NULL, 201, 'T1-HQ',   '测试企业一总部', '企业负责人', '91310115MA1K999001', '租户管理员', '+8613800000002', '上海市浦东新区', 'ACTIVE'),
+(301, 3, NULL, NULL,'T2-HQ',   '测试企业二总部', '企业负责人', '91320100MA3K777003', '租户管理员', '+8613800000009', '南京市建邺区',   'ACTIVE')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tq_dept (id, tenant_id, org_id, parent_id, code, name, status) VALUES
-(101, 1, 101, NULL, 'DEPT-PLAT', '平台架构部', 'ACTIVE'),
-(102, 1, 101, 101,  'DEPT-SEC',  '安全治理组', 'ACTIVE'),
-(201, 2, 201, NULL, 'T1-RD',     '研发中心',   'ACTIVE'),
-(202, 2, 201, 201,  'T1-RD-BE',  '后端架构部', 'ACTIVE'),
-(203, 2, 201, NULL, 'T1-HR',     '人力资源部', 'ACTIVE'),
-(204, 2, 202, NULL, 'T1-HZ-OPS', '华东运营部', 'ACTIVE'),
-(301, 3, 301, NULL, 'T2-FIN',    '财务管理部', 'ACTIVE')
+(101, 1, 101, NULL, 'DEPT-PLAT', '平台治理部', 'ACTIVE'),
+(201, 2, 201, NULL, 'T1-ADMIN',  '综合管理部', 'ACTIVE'),
+(301, 3, 301, NULL, 'T2-ADMIN',  '综合管理部', 'ACTIVE')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tq_position (id, tenant_id, dept_id, code, name, sequence, grade, status) VALUES
-(101, 1, 101, 'POS-ARCH',   '首席架构师',   'BASIC',      'P8', 'ACTIVE'),
-(102, 1, 102, 'POS-SEC-M',  '安全总监',     'MANAGEMENT', 'M3', 'ACTIVE'),
-(201, 2, 201, 'POS-VP-RD',  '研发副总裁',   'MANAGEMENT', 'M5', 'ACTIVE'),
-(202, 2, 202, 'POS-SR-DEV', '资深开发工程师','BASIC',      'P6', 'ACTIVE'),
-(203, 2, 203, 'POS-HRBP',   '资深 HRBP',    'BASIC',      'P6', 'ACTIVE'),
-(301, 3, 301, 'POS-FIN-M',  '财务主管',     'MANAGEMENT', 'M1', 'ACTIVE')
+(101, 1, 101, 'POS-ADMIN', '系统管理员', 'MANAGEMENT', 'M3', 'ACTIVE'),
+(201, 2, 201, 'POS-T1-ADMIN', '租户管理员', 'MANAGEMENT', 'M2', 'ACTIVE'),
+(301, 3, 301, 'POS-T2-ADMIN', '租户管理员', 'MANAGEMENT', 'M2', 'ACTIVE')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tq_emp_no_rule (id, tenant_id, prefix, date_format, seq_length, next_seq) VALUES
-(1, 1, 'SE', 'YYYY', 4, 1005),
-(2, 2, 'T1', 'YYYY', 4, 1010),
-(3, 3, 'T2', 'YYYY', 4, 1005)
+(1, 1, 'SE', 'YYYY', 4, 1002),
+(2, 2, 'T1', 'YYYY', 4, 1002),
+(3, 3, 'T2', 'YYYY', 4, 1002)
 ON CONFLICT DO NOTHING;
 
--- 5.12 预置初始用户、职员与角色绑定
+-- 5.12 最小启动管理员账号（仅 3 个租户初始管理员，零伪造员工）
 INSERT INTO tq_user (id, username, password_hash, real_name, gender, ethnicity, email, mobile, identity_docs, bank_cards, status) VALUES
-(1001, 'stellar-tester', '{noop}Stellar@2026', '星垣超管', 'MALE', '汉族', 'stellar-tester@control.egon.top', '+8613800000001',
- '[{"country":"中国 (CN)","nationalityType":"主国籍","idCardNo":"310115199001018811","passportNo":"E88001122","driverLicenseNo":"310115199001018811 (C1)","validUntil":"2036-01-01","note":"平台初始管理员证件","attachments":[]}]',
- '[{"bankName":"招商银行上海分行","cardNo":"6225880100001122","accountHolder":"星垣超管","note":"主结算卡","attachments":[]}]',
- 'ACTIVE'),
-(1002, 'tenant-admin', '{noop}Tenant@2026', '王建国', 'MALE', '汉族', 'tenant-admin@test1.egon.top', '+8613800000002',
- '[{"country":"中国 (CN)","nationalityType":"主国籍","idCardNo":"310101198805121234","passportNo":"E77002233","driverLicenseNo":"310101198805121234 (C1)","validUntil":"2035-05-12","note":"test1 企业负责人","attachments":[]}]',
- '[{"bankName":"工商银行上海浦东支行","cardNo":"6222021001009988","accountHolder":"王建国","note":"工资卡","attachments":[]}]',
- 'ACTIVE'),
-(1003, 'chen.xiaoxue', '{noop}Staff@2026', '陈晓雪', 'FEMALE', '汉族', 'chen.xiaoxue@test1.egon.top', '+8613911112222',
- '[{"country":"中国 (CN)","nationalityType":"主国籍","idCardNo":"330106199409183322","passportNo":"E66003344","driverLicenseNo":"","validUntil":"2034-09-18","note":"华东区 HRBP","attachments":[]}]',
- '[]',
- 'ACTIVE'),
-(1004, 'tenant2-admin', '{noop}Tenant2@2026', '赵启明', 'MALE', '汉族', 'admin@test2.egon.top', '+8613800000009',
- '[]', '[]', 'ACTIVE')
+(1001, 'stellar-tester', '{noop}Stellar@2026', '星垣超管',     'MALE', '汉族', 'stellar-tester@control.egon.top', '+8613800000001', '[]', '[]', 'ACTIVE'),
+(1002, 'tenant-admin',   '{noop}Tenant@2026',  'test1 管理员', 'MALE', '汉族', 'tenant-admin@test1.egon.top',     '+8613800000002', '[]', '[]', 'ACTIVE'),
+(1004, 'tenant2-admin',  '{noop}Tenant2@2026', 'test2 管理员', 'MALE', '汉族', 'tenant2-admin@test2.egon.top',    '+8613800000009', '[]', '[]', 'ACTIVE')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tq_staff (id, tenant_id, user_id, emp_no, name, org_id, dept_id, extra_dept_ids, position_id, extra_position_ids, hire_date, leave_date, bio, work_experiences, education_experiences, resumes, status) VALUES
-(1001, 1, 1001, 'SE20260001', '星垣超管', 101, 101, '[102]', 101, '[]', '2024-01-01', '', '平台系统超级管理员',
- '[{"company":"星垣科技","title":"首席架构师","startDate":"2024-01","endDate":"至今","note":"主导平台权限与身份底座建设","attachments":[]}]',
- '[{"school":"上海交通大学","major":"计算机科学与技术","degree":"硕士","startDate":"2015-09","endDate":"2018-06","note":"分布式系统方向","attachments":[]}]',
- '[]', 'ACTIVE'),
-(1002, 2, 1002, 'T120260001', '王建国', 201, 201, '[]', 201, '[]', '2023-03-15', '', '星辰科技租户管理员',
- '[{"company":"星辰科技","title":"研发副总裁","startDate":"2023-03","endDate":"至今","note":"负责集团数字化建设","attachments":[]}]',
- '[]', '[]', 'ACTIVE'),
-(1003, 2, 1003, 'T120260002', '陈晓雪', 201, 203, '[204]', 203, '[]', '2024-06-01', '', '负责华东区招聘与人事异动',
- '[{"company":"星辰科技","title":"资深 HRBP","startDate":"2024-06","endDate":"至今","note":"支持上海与杭州团队","attachments":[]}]',
- '[{"school":"复旦大学","major":"人力资源管理","degree":"本科","startDate":"2012-09","endDate":"2016-06","note":"","attachments":[]}]',
- '[]', 'ACTIVE'),
-(1004, 3, 1004, 'T220260001', '赵启明', 301, 301, '[]', 301, '[]', '2024-02-01', '', '远航实业租户管理员',
- '[]', '[]', '[]', 'ACTIVE')
+(1001, 1, 1001, 'SE20260001', '星垣超管',     101, 101, '[]', 101, '[]', '2026-01-01', '', '平台系统超级管理员', '[]', '[]', '[]', 'ACTIVE'),
+(1002, 2, 1002, 'T120260001', 'test1 管理员', 201, 201, '[]', 201, '[]', '2026-01-01', '', 'test1 租户管理员',   '[]', '[]', '[]', 'ACTIVE'),
+(1004, 3, 1004, 'T220260001', 'test2 管理员', 301, 301, '[]', 301, '[]', '2026-01-01', '', 'test2 租户管理员',   '[]', '[]', '[]', 'ACTIVE')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tq_staff_role (id, tenant_id, staff_id, role_id) VALUES
-(1, 1, 1001, 1),  -- stellar-tester -> SYSTEM_SUPER_ADMIN
-(2, 2, 1002, 2),  -- tenant-admin -> TENANT_ADMIN
-(3, 2, 1002, 9),  -- tenant-admin -> HR_APP_ADMIN
-(4, 2, 1002, 10), -- tenant-admin -> EXPENSE_APP_ADMIN
-(5, 2, 1003, 13), -- chen.xiaoxue -> T1_EAST_HR
-(6, 3, 1004, 2),  -- tenant2-admin -> TENANT_ADMIN
-(7, 3, 1004, 10)  -- tenant2-admin -> EXPENSE_APP_ADMIN
+(1, 1, 1001, 1), -- stellar-tester -> SYSTEM_SUPER_ADMIN
+(2, 2, 1002, 2), -- tenant-admin   -> TENANT_ADMIN
+(6, 3, 1004, 2)  -- tenant2-admin  -> TENANT_ADMIN
 ON CONFLICT DO NOTHING;
 
--- 5.13 预置 OAuth2 客户端、资源服务器、资源授权、多端会话与签名密钥
+-- 5.13 真实已上线平台应用的 OAuth2 资源服务器与客户端（覆盖全部 6 个已上线服务；零伪造会话与日志）
 INSERT INTO tq_oauth_resource_server (id, code, name, audience, scopes, status, note) VALUES
-(1, 'tianquan-api', '天权身份与权限 API', 'https://auth.stellar.internal/tianquan', 'openid, profile, iam:read, iam:write, internal:introspect', 'ACTIVE', '核心身份、目录与 RBAC3 后端'),
-(2, 'tianshu-api',  '天枢配置中心 API',   'https://api.stellar.internal/tianshu',   'config:read, config:write, registry:read', 'ACTIVE', '配置管理与 K8s 服务发现后端'),
-(3, 'tianxuan-api', '天璇动态线程池 API', 'https://api.stellar.internal/tianxuan',  'dtp:read, dtp:tune', 'ACTIVE', '动态线程池运行治理后端')
+(1, 'tianquan', '天权 · 身份与权限 API',   'https://control.stellar.k8s.internal.egon.top/tianquan/api', 'openid, profile, iam:read, iam:write', 'ACTIVE', '统一身份认证、目录与 RBAC3 服务'),
+(2, 'tianshu',  '天枢 · 配置与注册 API',   'https://control.stellar.k8s.internal.egon.top/tianshu/api',  'config:read, config:write, registry:read', 'ACTIVE', '配置管理与服务注册中心'),
+(3, 'yuheng',   '玉衡 · API 网关 API',     'https://control.stellar.k8s.internal.egon.top/yuheng/api',   'gateway:read, gateway:write', 'ACTIVE', 'API 网关与模型渠道治理'),
+(4, 'yaoguang', '瑶光 · 知识库与 Wiki API','https://control.stellar.k8s.internal.egon.top/yaoguang/api', 'knowledge:read, knowledge:write', 'ACTIVE', '企业知识库与 Wiki 服务'),
+(5, 'tianji',   '天机 · 流程编排 API',     'https://control.stellar.k8s.internal.egon.top/tianji/api',   'process:read, process:write', 'ACTIVE', '流程设计与运行引擎'),
+(6, 'tianxuan', '天璇 · 动态线程池 API',   'https://control.stellar.k8s.internal.egon.top/tianxuan/api', 'dtp:read, dtp:tune', 'ACTIVE', '动态线程池运行治理服务')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tq_oauth_client (id, tenant_id, client_id, name, client_type, grant_types, redirect_uris, scopes, access_token_ttl, status) VALUES
-(1, 0, 'stellar-portal-public', '星垣统一门户 (Portal)', 'PUBLIC_PKCE',
+(1, 0, 'stellar-portal-web', '星垣统一工作台 (Portal)', 'PUBLIC_PKCE',
  '["authorization_code","refresh_token"]',
- 'https://*.stellar.k8s.internal.egon.top/auth/oidc/callback',
- 'openid profile email offline_access', '900s', 'ACTIVE'),
-(2, 0, 'tianshu-admin-public', '天枢控制台前端', 'PUBLIC_PKCE',
+ 'https://*.stellar.k8s.internal.egon.top/portal/',
+ 'openid profile', '900s', 'ACTIVE'),
+(2, 0, 'tianquan-web', '天权控制台前端', 'PUBLIC_PKCE',
  '["authorization_code","refresh_token"]',
- 'https://*.stellar.k8s.internal.egon.top/tianshu/auth/callback',
- 'openid profile config:read config:write', '900s', 'ACTIVE'),
-(3, 0, 'yuheng-gateway-m2m', '玉衡网关服务间客户端', 'CONFIDENTIAL_M2M',
- '["client_credentials"]',
- '',
- 'internal:introspect internal:route:sync', '300s', 'ACTIVE')
+ 'https://*.stellar.k8s.internal.egon.top/tianquan/',
+ 'openid profile iam:read iam:write', '900s', 'ACTIVE'),
+(3, 0, 'tianshu-web', '天枢控制台前端', 'PUBLIC_PKCE',
+ '["authorization_code","refresh_token"]',
+ 'https://*.stellar.k8s.internal.egon.top/tianshu/',
+ 'openid profile config:read config:write registry:read', '900s', 'ACTIVE'),
+(4, 0, 'yuheng-web', '玉衡网关前端', 'PUBLIC_PKCE',
+ '["authorization_code","refresh_token"]',
+ 'https://*.stellar.k8s.internal.egon.top/yuheng/',
+ 'openid profile gateway:read gateway:write', '900s', 'ACTIVE'),
+(5, 0, 'yaoguang-web', '瑶光知识库前端', 'PUBLIC_PKCE',
+ '["authorization_code","refresh_token"]',
+ 'https://*.stellar.k8s.internal.egon.top/yaoguang/',
+ 'openid profile knowledge:read knowledge:write', '900s', 'ACTIVE'),
+(6, 0, 'tianji-web', '天机流程前端', 'PUBLIC_PKCE',
+ '["authorization_code","refresh_token"]',
+ 'https://*.stellar.k8s.internal.egon.top/tianji/',
+ 'openid profile process:read process:write', '900s', 'ACTIVE'),
+(7, 0, 'tianxuan-web', '天璇运行治理前端', 'PUBLIC_PKCE',
+ '["authorization_code","refresh_token"]',
+ 'https://*.stellar.k8s.internal.egon.top/tianxuan/',
+ 'openid profile dtp:read dtp:tune', '900s', 'ACTIVE')
 ON CONFLICT DO NOTHING;
 
 INSERT INTO tq_oauth_client_grant (id, oauth_client_id, resource_server_code, scopes) VALUES
-(1, 1, 'tianquan-api', '["openid","profile","iam:read","iam:write"]'),
-(2, 1, 'tianshu-api',  '["config:read","registry:read"]'),
-(3, 2, 'tianshu-api',  '["config:read","config:write","registry:read"]'),
-(4, 3, 'tianquan-api', '["internal:introspect"]')
+(1, 1, 'tianquan', '["openid","profile","iam:read","iam:write"]'),
+(2, 1, 'tianshu',  '["config:read","registry:read"]'),
+(3, 1, 'yuheng',   '["gateway:read"]'),
+(4, 1, 'yaoguang', '["knowledge:read"]'),
+(5, 1, 'tianji',   '["process:read"]'),
+(6, 1, 'tianxuan', '["dtp:read"]'),
+(7, 2, 'tianquan', '["openid","profile","iam:read","iam:write"]'),
+(8, 3, 'tianshu',  '["config:read","config:write","registry:read"]'),
+(9, 4, 'yuheng',   '["gateway:read","gateway:write"]'),
+(10, 5, 'yaoguang','["knowledge:read","knowledge:write"]'),
+(11, 6, 'tianji',  '["process:read","process:write"]'),
+(12, 7, 'tianxuan','["dtp:read","dtp:tune"]')
 ON CONFLICT DO NOTHING;
 
-INSERT INTO tq_device_session (id, session_key, tenant_id, user_id, staff_id, username, channel, platform, client_id, client_name, ip_address, login_at, expires_at, revoked) VALUES
-(1, 'sess-101', 1, 1001, 1001, 'stellar-tester', 'BROWSER', 'macOS · Chrome 131',     'stellar-portal-public', '星垣统一门户 (Portal)', '10.244.1.18', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '7' DAY, FALSE),
-(2, 'sess-102', 1, 1001, 1001, 'stellar-tester', 'APP',     'iOS 18 · iPhone 16 Pro', 'stellar-mobile-app',    '星垣移动 App',          '172.20.10.4', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '14' DAY, FALSE),
-(3, 'sess-103', 1, 1001, 1001, 'stellar-tester', 'BROWSER', 'Windows 11 · Edge 131',  'stellar-portal-public', '星垣统一门户 (Portal)', '10.244.1.89', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '7' DAY, FALSE),
-(4, 'sess-201', 2, 1002, 1002, 'tenant-admin',   'BROWSER', 'Windows 11 · Edge 131',  'stellar-portal-public', '星垣统一门户 (Portal)', '10.244.2.41', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '7' DAY, FALSE),
-(5, 'sess-202', 2, 1002, 1002, 'tenant-admin',   'APP',     'Android 15 · 星垣 App',  'stellar-mobile-app',    '星垣移动 App',          '10.244.2.105', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '14' DAY, FALSE)
-ON CONFLICT DO NOTHING;
-
+-- 初始主签名密钥（仅 1 把活跃 RS256 密钥；tq_device_session 与 tq_operation_log 保持空表，仅记录真实登录与真实操作）
 INSERT INTO tq_signing_key (id, kid, algorithm, key_use, key_status, public_jwk, created_at, expires_at) VALUES
 (1, 'stellar-rs256-202612', 'RS256', 'sig', 'ACTIVE',
  '{"kty":"RSA","alg":"RS256","use":"sig","kid":"stellar-rs256-202612"}',
- CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '90' DAY),
-(2, 'stellar-rs256-202609', 'RS256', 'sig', 'VERIFY_ONLY',
- '{"kty":"RSA","alg":"RS256","use":"sig","kid":"stellar-rs256-202609"}',
- CURRENT_TIMESTAMP - INTERVAL '60' DAY, CURRENT_TIMESTAMP + INTERVAL '30' DAY)
-ON CONFLICT DO NOTHING;
-
-INSERT INTO tq_operation_log (id, biz, tenant_id, app_code, staff_id, org_id, action, result, summary) VALUES
-(1, 'SYSTEM_BOOTSTRAP', 1, 'tianquan', 1001, 101, 'SCHEMA_AND_ROLES_INIT', 'SUCCESS',
- '{"version":"V1","tenants":3,"apps":9,"builtinRoles":12,"note":"天权统一表结构与预置角色初始化完成"}')
+ CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '90' DAY)
 ON CONFLICT DO NOTHING;
