@@ -85,8 +85,9 @@ public class TianquanAuthController {
     }
 
     @GetMapping("/api/v1/tianquan/dashboard/overview")
-    public TianquanApiResponse<Map<String, Object>> dashboardOverview() {
-        return TianquanApiResponse.ok(authService.loadDashboardOverview(actorResolver.requireActor()));
+    public TianquanApiResponse<Map<String, Object>> dashboardOverview(
+            @RequestParam(required = false) String tz) {
+        return TianquanApiResponse.ok(authService.loadDashboardOverview(actorResolver.requireActor(), tz));
     }
 
     @GetMapping(value = "/api/v1/tianquan/portal/config.js", produces = "application/javascript;charset=UTF-8")

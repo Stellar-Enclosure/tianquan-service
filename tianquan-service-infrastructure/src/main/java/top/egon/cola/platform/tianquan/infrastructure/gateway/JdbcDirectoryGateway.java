@@ -239,7 +239,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         m.put("status", r.get("status"));
         m.put("routeSyncStatus", r.get("route_sync_status"));
         m.put("routeSyncMessage", r.get("route_sync_message"));
-        m.put("routeSyncedAt", r.get("route_synced_at"));
+        m.put("routeSyncedAt", isoUtc(r.get("route_synced_at")));
         m.put("note", r.get("note"));
         return m;
     }

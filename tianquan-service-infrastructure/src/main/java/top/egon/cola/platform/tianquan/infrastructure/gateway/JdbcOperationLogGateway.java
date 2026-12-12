@@ -76,7 +76,7 @@ public class JdbcOperationLogGateway implements OperationLogGateway {
             if (!sq.isEmpty() && !rawSummary.toLowerCase().contains(sq)) continue;
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", r.get("id"));
-            item.put("timestamp", r.get("occurred_at"));
+            item.put("timestamp", JdbcSupport.isoUtc(r.get("occurred_at")));
             item.put("biz", r.get("biz"));
             item.put("tenantId", r.get("tenant_id"));
             item.put("tenantCode", r.get("tenant_code"));

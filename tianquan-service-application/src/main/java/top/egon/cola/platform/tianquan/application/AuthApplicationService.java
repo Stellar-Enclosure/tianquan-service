@@ -44,7 +44,7 @@ public class AuthApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public Map<String, Object> loadDashboardOverview(ActorContext actor) {
-        return authGateway.loadDashboardOverview(actor);
+    public Map<String, Object> loadDashboardOverview(ActorContext actor, String timeZone) {
+        return authGateway.loadDashboardOverview(actor, timeZone);
     }
 }

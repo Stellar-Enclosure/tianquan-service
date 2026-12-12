@@ -185,9 +185,16 @@ public class JdbcAuthGateway implements AuthGateway {
         List<Map<String, Object>> subscribedAppCatalog = loadSubscribedAppCatalog(subscribedApps);
 
         String realName = actor.username();
+        String lastLoginAt = null;
         if (actor.userId() != null) {
             List<Map<String, Object>> u = jdbc.queryForList("SELECT real_name FROM tq_user WHERE id = ?", actor.userId());
             if (!u.isEmpty()) realName = str(u.getFirst().get("real_name"));
+            List<Map<String, Object>> lastSess = jdbc.queryForList(
+                    "SELECT login_at FROM tq_device_session WHERE tenant_id = ? AND user_id = ? ORDER BY login_at DESC LIMIT 1",
+                    actor.tenantId(), actor.userId());
+            if (!lastSess.isEmpty()) {
+                lastLoginAt = isoUtc(lastSess.getFirst().get("login_at"));
+            }
         }
 
         // Collect direct + RBAC3 inherited roles
@@ -242,13 +249,14 @@ public class JdbcAuthGateway implements AuthGateway {
         }
 
         return new MePermissionsView(actor.tenantId(), actor.tenantCode(), actor.superAdmin(),
-                actor.userId(), actor.staffId(), actor.username(), realName, subscribedApps, subscribedAppCatalog,
+                actor.userId(), actor.staffId(), actor.username(), realName, lastLoginAt, subscribedApps, subscribedAppCatalog,
                 roleCodes, roleNames, pageCodes, actionCodes, menus);
     }
 
     @Override
-    public Map<String, Object> loadDashboardOverview(ActorContext actor) {
+    public Map<String, Object> loadDashboardOverview(ActorContext actor, String timeZone) {
         long tid = actor.tenantId();
+        java.time.ZoneId zone = resolveZoneId(timeZone);
         List<Map<String, Object>> tenants = jdbc.queryForList("SELECT subscribed_apps FROM tq_tenant WHERE id = ?", tid);
         List<String> subscribedApps = tenants.isEmpty() ? List.of("tianquan") : json.parseStringList(tenants.getFirst().get("subscribed_apps"));
         List<Map<String, Object>> appCatalog = loadSubscribedAppCatalog(subscribedApps);
@@ -265,20 +273,24 @@ public class JdbcAuthGateway implements AuthGateway {
                 : count("SELECT COUNT(*) FROM tq_role WHERE deleted = FALSE AND (tenant_id = 0 OR tenant_id = ?)", tid);
         int activeSessionCount = count("SELECT COUNT(*) FROM tq_device_session WHERE revoked = FALSE AND tenant_id = ?", tid);
 
-        // Real 7-day operation log trend (UTC dates, zero fake rows)
-        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        // Real 7-day operation log trend bucketed in the browser's local timezone
+        java.time.LocalDate today = java.time.LocalDate.now(zone);
         Map<String, Integer> dailyMap = new LinkedHashMap<>();
         for (int i = 6; i >= 0; i--) {
             dailyMap.put(today.minusDays(i).toString(), 0);
         }
-        Timestamp since = Timestamp.from(today.minusDays(6).atStartOfDay().toInstant(java.time.ZoneOffset.UTC));
+        Timestamp since = Timestamp.from(today.minusDays(6).atStartOfDay(zone).toInstant());
         for (Map<String, Object> row : jdbc.queryForList(
                 "SELECT occurred_at FROM tq_operation_log WHERE tenant_id = ? AND occurred_at >= ?", tid, since)) {
-            Object ts = row.get("occurred_at");
-            if (ts != null) {
-                String day = ts.toString().substring(0, Math.min(10, ts.toString().length()));
-                if (dailyMap.containsKey(day)) {
-                    dailyMap.put(day, dailyMap.get(day) + 1);
+            String iso = isoUtc(row.get("occurred_at"));
+            if (iso != null) {
+                try {
+                    String day = Instant.parse(iso).atZone(zone).toLocalDate().toString();
+                    if (dailyMap.containsKey(day)) {
+                        dailyMap.put(day, dailyMap.get(day) + 1);
+                    }
+                } catch (Exception ignored) {
+                    // ignore unparseable row
                 }
             }
         }
@@ -337,6 +349,15 @@ public class JdbcAuthGateway implements AuthGateway {
     private int count(String sql, Object... args) {
         Integer n = jdbc.queryForObject(sql, Integer.class, args);
         return n == null ? 0 : n;
+    }
+
+    private java.time.ZoneId resolveZoneId(String rawTz) {
+        if (rawTz == null || rawTz.isBlank()) return java.time.ZoneOffset.UTC;
+        try {
+            return java.time.ZoneId.of(rawTz.trim());
+        } catch (Exception e) {
+            return java.time.ZoneOffset.UTC;
+        }
     }
 
     private Map<String, Object> findTenantRowByHost(String normalizedHost) {

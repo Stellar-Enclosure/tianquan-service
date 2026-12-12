@@ -70,4 +70,17 @@ final class JdbcSupport {
         for (Object x : list) if (x != null && !String.valueOf(x).isBlank()) out.add(String.valueOf(x).trim());
         return out;
     }
+
+    static String isoUtc(Object o) {
+        if (o == null) return null;
+        if (o instanceof java.sql.Timestamp ts) return ts.toInstant().toString();
+        if (o instanceof java.time.Instant inst) return inst.toString();
+        if (o instanceof java.time.OffsetDateTime odt) return odt.toInstant().toString();
+        if (o instanceof java.time.ZonedDateTime zdt) return zdt.toInstant().toString();
+        if (o instanceof java.util.Date d) return d.toInstant().toString();
+        String s = String.valueOf(o).trim();
+        if (s.isEmpty()) return null;
+        if (s.endsWith("Z") || s.matches(".*[+-]\\d{2}:?\\d{2}$")) return s.replace(' ', 'T');
+        return s.replace(' ', 'T') + "Z";
+    }
 }

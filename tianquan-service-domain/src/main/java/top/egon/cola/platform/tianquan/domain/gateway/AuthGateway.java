@@ -11,5 +11,5 @@ public interface AuthGateway {
     void logout(String sessionKey);
     ActorContext resolveByToken(String bearerToken);
     MePermissionsView loadMePermissions(ActorContext actor);
-    Map<String, Object> loadDashboardOverview(ActorContext actor);
+    Map<String, Object> loadDashboardOverview(ActorContext actor, String timeZone);
 }

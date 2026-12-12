@@ -185,8 +185,8 @@ public class JdbcOAuthSecurityGateway implements OAuthSecurityGateway {
             m.put("id", r.get("id")); m.put("sessionKey", r.get("session_key")); m.put("tenantId", tid); m.put("tenantCode", r.get("tenant_code"));
             m.put("userId", r.get("user_id")); m.put("staffId", r.get("staff_id")); m.put("username", r.get("username"));
             m.put("channel", r.get("channel")); m.put("platform", r.get("platform")); m.put("clientId", r.get("client_id"));
-            m.put("clientName", r.get("client_name")); m.put("ipAddress", r.get("ip_address")); m.put("loginAt", r.get("login_at"));
-            m.put("expiresAt", r.get("expires_at")); m.put("activeDevicesForUser", activeByUser.getOrDefault(tid + ":" + r.get("user_id"), 1));
+            m.put("clientName", r.get("client_name")); m.put("ipAddress", r.get("ip_address")); m.put("loginAt", isoUtc(r.get("login_at")));
+            m.put("expiresAt", isoUtc(r.get("expires_at"))); m.put("activeDevicesForUser", activeByUser.getOrDefault(tid + ":" + r.get("user_id"), 1));
             m.put("maxDevicesPerUser", JwksKeyGenerator.MAX_SESSIONS_PER_USER);
             out.add(m);
         }
@@ -217,7 +217,7 @@ public class JdbcOAuthSecurityGateway implements OAuthSecurityGateway {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", r.get("id")); m.put("kid", r.get("kid")); m.put("algorithm", r.get("algorithm"));
             m.put("use", r.get("key_use")); m.put("keyStatus", r.get("key_status"));
-            m.put("publicJwk", json.parseMap(r.get("public_jwk"))); m.put("createdAt", r.get("created_at")); m.put("expiresAt", r.get("expires_at"));
+            m.put("publicJwk", json.parseMap(r.get("public_jwk"))); m.put("createdAt", isoUtc(r.get("created_at"))); m.put("expiresAt", isoUtc(r.get("expires_at")));
             out.add(m);
         }
         return out;

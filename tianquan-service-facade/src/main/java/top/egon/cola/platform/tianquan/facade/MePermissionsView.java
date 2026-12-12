@@ -11,6 +11,7 @@ public record MePermissionsView(
         Long staffId,
         String username,
         String realName,
+        String lastLoginAt,
         List<String> subscribedApps,
         List<Map<String, Object>> subscribedAppCatalog,
         List<String> roleCodes,
