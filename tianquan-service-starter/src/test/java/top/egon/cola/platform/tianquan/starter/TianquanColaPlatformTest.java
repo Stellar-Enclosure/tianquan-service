@@ -850,4 +850,121 @@ class TianquanColaPlatformTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSupportSelfProfileBankCardsIdentityEnumLoginLogsAndBaseRoleInheritance() throws Exception {
+        // 1. Trigger one failed login then a successful login for tenant-admin
+        mockMvc.perform(post("/api/v1/tianquan/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "tenantCode", "test1",
+                                "username", "tenant-admin",
+                                "password", "WrongPassword!",
+                                "channel", "BROWSER",
+                                "platform", "Bad Login Agent"
+                        ))))
+                .andExpect(status().isUnauthorized());
+
+        String t1Token = loginAndGetToken("test1", "tenant-admin", "Tenant@2026", "BROWSER", "Profile Test Browser");
+
+        // 2. Verify BASE_USER inherited permissions include portal.page.home, portal.page.profile, portal:profile:edit
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pageCodes").isArray())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'portal.page.home')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'portal.page.profile')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'tianquan.page.security.loginLogs')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.actionCodes[?(@ == 'portal:profile:edit')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.actionCodes[?(@ == 'portal:profile:loginLogs')]").isNotEmpty());
+
+        // 3. Load self profile -> must NOT expose subject, tenantId, or roles
+        mockMvc.perform(get("/api/v1/tianquan/me/profile")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.username").value("tenant-admin"))
+                .andExpect(jsonPath("$.data.subject").doesNotExist())
+                .andExpect(jsonPath("$.data.tenantId").doesNotExist())
+                .andExpect(jsonPath("$.data.staff.roles").doesNotExist());
+
+        // 4. Reject invalid docType enum & inverted validFrom > validUntil
+        mockMvc.perform(put("/api/v1/tianquan/me/profile")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "displayName", "王磊",
+                                "identityDocs", List.of(Map.of(
+                                        "country", "中国 (CN)",
+                                        "docType", "INVALID_ENUM"
+                                ))
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/v1/tianquan/me/profile")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "displayName", "王磊",
+                                "identityDocs", List.of(Map.of(
+                                        "country", "中国 (CN)",
+                                        "docType", "CITIZENSHIP",
+                                        "validFrom", "2035-01-01",
+                                        "validUntil", "2020-01-01"
+                                ))
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        // 5. Save valid self profile (direct save, immediate effect)
+        Map<String, Object> updateBody = new java.util.LinkedHashMap<>();
+        updateBody.put("displayName", "王磊·更新");
+        updateBody.put("realName", "王磊");
+        updateBody.put("gender", "MALE");
+        updateBody.put("ethnicity", "汉族");
+        updateBody.put("mobile", "+8613800000099");
+        updateBody.put("email", "wanglei.new@test1.egon.top");
+        updateBody.put("bio", "个人简介直接保存生效");
+        updateBody.put("bankCards", List.of(Map.of(
+                "bankName", "招商银行上海张江支行",
+                "cardNo", "6225880112348899",
+                "accountHolder", "王磊",
+                "usage", "工资卡",
+                "currency", "CNY",
+                "note", "主卡"
+        )));
+        updateBody.put("identityDocs", List.of(Map.of(
+                "country", "中国 (CN)",
+                "docType", "CITIZENSHIP",
+                "idCardNo", "310115199001011234",
+                "validFrom", "2015-01-01",
+                "validUntil", "2035-01-01",
+                "note", "有效期区间"
+        )));
+        mockMvc.perform(put("/api/v1/tianquan/me/profile")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(updateBody)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.displayName").value("王磊·更新"))
+                .andExpect(jsonPath("$.data.bankCards.length()").value(1))
+                .andExpect(jsonPath("$.data.identityDocs[0].docType").value("CITIZENSHIP"))
+                .andExpect(jsonPath("$.data.identityDocs[0].validFrom").value("2015-01-01"))
+                .andExpect(jsonPath("$.data.identityDocs[0].validUntil").value("2035-01-01"))
+                .andExpect(jsonPath("$.data.staff.bio").value("个人简介直接保存生效"));
+
+        // 6. Self login logs must contain BOTH the FAILED and SUCCESS records for tenant-admin only
+        mockMvc.perform(get("/api/v1/tianquan/me/login-logs/page")
+                        .param("result", "FAILED")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$.data.records[0].result").value("FAILED"));
+
+        // 7. Admin login logs endpoint works under Identity & Security
+        mockMvc.perform(get("/api/v1/tianquan/security/login-logs/page")
+                        .param("username", "tenant-admin")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
+    }
 }

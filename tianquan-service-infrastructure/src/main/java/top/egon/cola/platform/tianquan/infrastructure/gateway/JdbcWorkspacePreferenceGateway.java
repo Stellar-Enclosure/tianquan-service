@@ -50,6 +50,8 @@ public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGatewa
         for (Map<String, Object> m : menuRows) {
             String appCode = str(m.get("app_code"));
             if (!effectiveApps.contains(appCode)) continue;
+            String code = str(m.get("code"));
+            if (code.startsWith("portal.")) continue;
             String route = str(m.get("route"));
             if (route.isEmpty() || route.contains(":")) continue;
             boolean superOnly = Boolean.TRUE.equals(m.get("super_only"));

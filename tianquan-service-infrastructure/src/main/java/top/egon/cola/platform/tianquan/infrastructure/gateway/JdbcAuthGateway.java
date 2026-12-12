@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.domain.gateway.AuthGateway;
+import top.egon.cola.platform.tianquan.domain.gateway.LoginLogGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.TenantGatewayRouteGateway;
 import top.egon.cola.platform.tianquan.domain.rbac.RolePolicy;
@@ -33,12 +34,23 @@ public class JdbcAuthGateway implements AuthGateway {
     private final TianquanJsonSupport json;
     private final OperationLogGateway opLog;
     private final TenantGatewayRouteGateway routeGateway;
+    private final LoginLogGateway loginLog;
+    private final JdbcPermissionEvaluator permissionEvaluator;
 
-    public JdbcAuthGateway(JdbcTemplate jdbc, TianquanJsonSupport json, OperationLogGateway opLog, TenantGatewayRouteGateway routeGateway) {
+    public JdbcAuthGateway(
+            JdbcTemplate jdbc,
+            TianquanJsonSupport json,
+            OperationLogGateway opLog,
+            TenantGatewayRouteGateway routeGateway,
+            LoginLogGateway loginLog,
+            JdbcPermissionEvaluator permissionEvaluator
+    ) {
         this.jdbc = jdbc;
         this.json = json;
         this.opLog = opLog;
         this.routeGateway = routeGateway;
+        this.loginLog = loginLog;
+        this.permissionEvaluator = permissionEvaluator;
     }
 
     @Override
@@ -93,28 +105,46 @@ public class JdbcAuthGateway implements AuthGateway {
                 "SELECT id, code, name FROM tq_tenant WHERE deleted = FALSE AND status = 'ACTIVE' AND code = ?", effTenantCode);
         if (tenants.isEmpty()) throw TianquanBizException.badRequest("租户不存在或已停用: " + effTenantCode);
         long tenantId = ((Number) tenants.getFirst().get("id")).longValue();
+        String effChannel = "APP".equalsIgnoreCase(channel) ? "APP" : "BROWSER";
+        String effPlatform = strOrDefault(platform, "Web Browser");
+        String effIp = strOrDefault(ip, "127.0.0.1");
 
         List<Map<String, Object>> users = jdbc.queryForList(
                 "SELECT id, username, password_hash, real_name, status FROM tq_user WHERE deleted = FALSE AND username = ?", username.trim());
-        if (users.isEmpty()) throw TianquanBizException.unauthorized("账号或密码错误");
-        Map<String, Object> user = users.getFirst();
-        if (!"ACTIVE".equals(user.get("status"))) throw TianquanBizException.forbidden("该账号已被停用");
-
-        String stored = str(user.get("password_hash"));
-        String expected = stored.startsWith("{noop}") ? stored.substring(6) : stored;
-        if (!expected.equals(password)) throw TianquanBizException.unauthorized("账号或密码错误");
-
-        long userId = ((Number) user.get("id")).longValue();
-        boolean isSuper = isSuperAdminUser(userId);
-        List<String> effectiveApps = loadEffectiveSubscribedApps(tenantId);
-        if (!isSuper && !effectiveApps.contains("tianquan")) {
-            throw TianquanBizException.forbidden("当前租户基础应用（天权）不在有效期内（尚未生效或已过期），请联系平台管理员");
+        if (users.isEmpty()) {
+            loginLog.record(tenantId, null, null, null, username.trim(), effChannel, effPlatform,
+                    "stellar-portal-web", "星垣统一门户 (Portal)", effIp, "FAILED", "账号不存在或密码错误");
+            throw TianquanBizException.unauthorized("账号或密码错误");
         }
+        Map<String, Object> user = users.getFirst();
+        long userId = ((Number) user.get("id")).longValue();
         List<Map<String, Object>> staffs = jdbc.queryForList(
                 "SELECT id, org_id FROM tq_staff WHERE deleted = FALSE AND status = 'ACTIVE' AND tenant_id = ? AND user_id = ? ORDER BY id LIMIT 1",
                 tenantId, userId);
         Long staffId = staffs.isEmpty() ? null : ((Number) staffs.getFirst().get("id")).longValue();
         Long orgId = staffs.isEmpty() ? null : toLong(staffs.getFirst().get("org_id"));
+
+        if (!"ACTIVE".equals(user.get("status"))) {
+            loginLog.record(tenantId, userId, staffId, orgId, username.trim(), effChannel, effPlatform,
+                    "stellar-portal-web", "星垣统一门户 (Portal)", effIp, "FAILED", "该账号已被停用");
+            throw TianquanBizException.forbidden("该账号已被停用");
+        }
+
+        String stored = str(user.get("password_hash"));
+        String expected = stored.startsWith("{noop}") ? stored.substring(6) : stored;
+        if (!expected.equals(password)) {
+            loginLog.record(tenantId, userId, staffId, orgId, username.trim(), effChannel, effPlatform,
+                    "stellar-portal-web", "星垣统一门户 (Portal)", effIp, "FAILED", "账号或密码错误");
+            throw TianquanBizException.unauthorized("账号或密码错误");
+        }
+
+        boolean isSuper = isSuperAdminUser(userId);
+        List<String> effectiveApps = loadEffectiveSubscribedApps(tenantId);
+        if (!isSuper && !effectiveApps.contains("tianquan")) {
+            loginLog.record(tenantId, userId, staffId, orgId, username.trim(), effChannel, effPlatform,
+                    "stellar-portal-web", "星垣统一门户 (Portal)", effIp, "FAILED", "当前租户基础应用不在有效期内");
+            throw TianquanBizException.forbidden("当前租户基础应用（天权）不在有效期内（尚未生效或已过期），请联系平台管理员");
+        }
 
         // Multi-device cap (max 5 concurrent devices/user per tenant; evict oldest if exceeded)
         List<Map<String, Object>> activeSessions = jdbc.queryForList(
@@ -128,17 +158,18 @@ public class JdbcAuthGateway implements AuthGateway {
         }
 
         String sessionKey = "tq_" + UUID.randomUUID().toString().replace("-", "");
-        String effChannel = "APP".equalsIgnoreCase(channel) ? "APP" : "BROWSER";
         insertReturningId(jdbc,
                 "INSERT INTO tq_device_session (session_key, tenant_id, user_id, staff_id, username, channel, platform, client_id, client_name, ip_address, login_at, expires_at, revoked) "
                         + "VALUES (?, ?, ?, ?, ?, ?, ?, 'stellar-portal-public', '天权统一门户', ?, CURRENT_TIMESTAMP, ?, FALSE)",
                 sessionKey, tenantId, userId, staffId, username.trim(), effChannel,
-                strOrDefault(platform, "Web Browser"), strOrDefault(ip, "127.0.0.1"),
+                effPlatform, effIp,
                 Timestamp.from(Instant.now().plus(7, ChronoUnit.DAYS)));
 
         ActorContext actor = resolveByToken(sessionKey);
+        loginLog.record(tenantId, userId, staffId, orgId, username.trim(), effChannel, effPlatform,
+                "stellar-portal-web", "星垣统一门户 (Portal)", effIp, "SUCCESS", "账号密码登录成功");
         opLog.record(actor, "AUTH_LOGIN", "tianquan", "USER_LOGIN", "SUCCESS",
-                Map.of("sessionKey", sessionKey, "channel", effChannel, "platform", strOrDefault(platform, "Web Browser")));
+                Map.of("sessionKey", sessionKey, "channel", effChannel, "platform", effPlatform));
 
         return Map.of(
                 "accessToken", sessionKey,
@@ -190,8 +221,11 @@ public class JdbcAuthGateway implements AuthGateway {
         String realName = actor.username();
         String lastLoginAt = null;
         if (actor.userId() != null) {
-            List<Map<String, Object>> u = jdbc.queryForList("SELECT real_name FROM tq_user WHERE id = ?", actor.userId());
-            if (!u.isEmpty()) realName = str(u.getFirst().get("real_name"));
+            List<Map<String, Object>> u = jdbc.queryForList("SELECT display_name, real_name FROM tq_user WHERE id = ?", actor.userId());
+            if (!u.isEmpty()) {
+                String dn = str(u.getFirst().get("display_name"));
+                realName = dn.isEmpty() ? str(u.getFirst().get("real_name")) : dn;
+            }
             List<Map<String, Object>> lastSess = jdbc.queryForList(
                     "SELECT login_at FROM tq_device_session WHERE tenant_id = ? AND user_id = ? ORDER BY login_at DESC LIMIT 1",
                     actor.tenantId(), actor.userId());
@@ -200,24 +234,22 @@ public class JdbcAuthGateway implements AuthGateway {
             }
         }
 
-        // Collect direct + RBAC3 inherited roles
-        Set<Long> effectiveRoleIds = new LinkedHashSet<>();
+        // Collect direct + RBAC3 inherited roles (including BASE_USER baseline)
+        Set<Long> effectiveRoleIds = permissionEvaluator.collectEffectiveRoleIds(actor);
         List<String> roleCodes = new ArrayList<>();
         List<String> roleNames = new ArrayList<>();
         if (actor.staffId() != null) {
-            Map<Long, List<Long>> parentsMap = new HashMap<>();
-            for (Map<String, Object> p : jdbc.queryForList("SELECT role_id, parent_role_id FROM tq_role_inheritance")) {
-                parentsMap.computeIfAbsent(((Number) p.get("role_id")).longValue(), k -> new ArrayList<>()).add(((Number) p.get("parent_role_id")).longValue());
-            }
             for (Map<String, Object> r : jdbc.queryForList(
-                    "SELECT r.id, r.code, r.name FROM tq_staff_role sr JOIN tq_role r ON r.id = sr.role_id WHERE sr.staff_id = ? AND r.deleted = FALSE",
+                    "SELECT r.id, r.code, r.name FROM tq_staff_role sr JOIN tq_role r ON r.id = sr.role_id "
+                            + "WHERE sr.staff_id = ? AND r.deleted = FALSE AND r.status = 'ACTIVE'",
                     actor.staffId())) {
-                long rid = ((Number) r.get("id")).longValue();
                 roleCodes.add(str(r.get("code")));
                 roleNames.add(str(r.get("name")));
-                effectiveRoleIds.add(rid);
-                effectiveRoleIds.addAll(RolePolicy.collectAncestors(rid, parentsMap));
             }
+        }
+        if (roleCodes.isEmpty() && !effectiveRoleIds.isEmpty()) {
+            roleCodes.add(JdbcPermissionEvaluator.BASE_USER_ROLE_CODE);
+            roleNames.add("基础用户");
         }
 
         Set<Long> grantedMenuIds = new LinkedHashSet<>();
@@ -237,9 +269,12 @@ public class JdbcAuthGateway implements AuthGateway {
                 "SELECT id, app_code, group_name, code, name, route, super_only FROM tq_resource_menu WHERE deleted = FALSE AND app_code = 'tianquan' ORDER BY sort_order, id")) {
             long mid = ((Number) m.get("id")).longValue();
             if (!actor.superAdmin() && (!grantedMenuIds.contains(mid) || Boolean.TRUE.equals(m.get("super_only")))) continue;
-            pageCodes.add(str(m.get("code")));
+            String code = str(m.get("code"));
+            pageCodes.add(code);
+            // Portal shell pages (portal.page.*) are guarded via pageCodes, not shown as Tianquan child menus
+            if (code.startsWith("portal.")) continue;
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", mid); item.put("group", m.get("group_name")); item.put("code", m.get("code"));
+            item.put("id", mid); item.put("group", m.get("group_name")); item.put("code", code);
             item.put("name", m.get("name")); item.put("route", m.get("route")); item.put("superOnly", Boolean.TRUE.equals(m.get("super_only")));
             menus.add(item);
         }
@@ -260,6 +295,7 @@ public class JdbcAuthGateway implements AuthGateway {
 
     @Override
     public Map<String, Object> loadDashboardOverview(ActorContext actor, String timeZone) {
+        permissionEvaluator.requireMenuPermission(actor, "portal.page.home", "当前账号无权访问门户首页");
         long tid = actor.tenantId();
         java.time.ZoneId zone = resolveZoneId(timeZone);
         List<String> subscribedApps = loadEffectiveSubscribedApps(tid);

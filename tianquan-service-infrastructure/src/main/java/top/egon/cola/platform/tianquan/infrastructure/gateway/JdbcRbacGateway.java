@@ -166,7 +166,7 @@ public class JdbcRbacGateway implements RbacGateway {
                 "INSERT INTO tq_role (tenant_id, group_id, app_code, code, name, is_platform_admin, status, note, create_user, update_user) "
                         + "VALUES (?, ?, ?, ?, ?, FALSE, ?, ?, ?, ?)",
                 tenantId, groupId, appCode, code, name, status, note, actor.userId(), actor.userId());
-        replaceRoleRelations(id, toLongList(body.get("parentRoleIds")), toLongList(body.get("mutexRoleIds")));
+        replaceRoleRelations(id, ensureBaseRoleInherited(id, code, toLongList(body.get("parentRoleIds"))), toLongList(body.get("mutexRoleIds")));
         opLog.record(actor, "IAM_RBAC", appCode, "ROLE_CREATE", "SUCCESS", Map.of("roleId", id, "code", code, "name", name, "tenantId", tenantId));
         return Map.of("id", id, "code", code, "name", name, "tenantId", tenantId);
     }
@@ -187,7 +187,7 @@ public class JdbcRbacGateway implements RbacGateway {
         Integer dup = jdbc.queryForObject("SELECT COUNT(*) FROM tq_role WHERE deleted = FALSE AND LOWER(code) = LOWER(?) AND id <> ?", Integer.class, code, roleId);
         if (dup != null && dup > 0) throw TianquanBizException.conflict("角色编码已存在: " + code);
 
-        List<Long> parentIds = toLongList(body.get("parentRoleIds"));
+        List<Long> parentIds = ensureBaseRoleInherited(roleId, code, toLongList(body.get("parentRoleIds")));
         Map<Long, List<Long>> parentsMap = loadPairs("SELECT role_id, parent_role_id FROM tq_role_inheritance", "role_id", "parent_role_id");
         for (Long parentId : parentIds) {
             if (RolePolicy.wouldCycle(roleId, parentId, parentsMap)) {
@@ -628,6 +628,19 @@ public class JdbcRbacGateway implements RbacGateway {
             map.put(((Number) r.get("field_id")).longValue(), strOrDefault(r.get("access_level"), "READONLY"));
         }
         return map;
+    }
+
+    private List<Long> ensureBaseRoleInherited(long roleId, String roleCode, List<Long> parentIds) {
+        Set<Long> merged = new LinkedHashSet<>(parentIds == null ? List.of() : parentIds);
+        if (!JdbcPermissionEvaluator.BASE_USER_ROLE_CODE.equalsIgnoreCase(roleCode)) {
+            List<Long> baseIds = jdbc.queryForList(
+                    "SELECT id FROM tq_role WHERE deleted = FALSE AND code = ? ORDER BY id LIMIT 1",
+                    Long.class, JdbcPermissionEvaluator.BASE_USER_ROLE_CODE);
+            if (!baseIds.isEmpty() && baseIds.getFirst() != roleId) {
+                merged.add(baseIds.getFirst());
+            }
+        }
+        return new ArrayList<>(merged);
     }
 
     private void replaceRoleRelations(long roleId, List<Long> parentIds, List<Long> mutexIds) {

@@ -1,0 +1,243 @@
+package top.egon.cola.platform.tianquan.infrastructure.gateway;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import top.egon.cola.platform.tianquan.common.TianquanBizException;
+import top.egon.cola.platform.tianquan.common.TianquanPageData;
+import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
+import top.egon.cola.platform.tianquan.domain.gateway.LoginLogGateway;
+import top.egon.cola.platform.tianquan.facade.ActorContext;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static top.egon.cola.platform.tianquan.infrastructure.gateway.JdbcSupport.isoUtc;
+import static top.egon.cola.platform.tianquan.infrastructure.gateway.JdbcSupport.str;
+import static top.egon.cola.platform.tianquan.infrastructure.gateway.JdbcSupport.strOrDefault;
+
+@Repository
+public class JdbcLoginLogGateway implements LoginLogGateway {
+
+    private final JdbcTemplate jdbc;
+    private final JdbcPermissionEvaluator permissionEvaluator;
+    private final TransactionTemplate requiresNewTx;
+
+    public JdbcLoginLogGateway(
+            JdbcTemplate jdbc,
+            JdbcPermissionEvaluator permissionEvaluator,
+            PlatformTransactionManager txManager
+    ) {
+        this.jdbc = jdbc;
+        this.permissionEvaluator = permissionEvaluator;
+        this.requiresNewTx = new TransactionTemplate(txManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    @Override
+    public void record(
+            long tenantId,
+            Long userId,
+            Long staffId,
+            Long orgId,
+            String username,
+            String channel,
+            String platform,
+            String clientId,
+            String clientName,
+            String ipAddress,
+            String result,
+            String message
+    ) {
+        // Persist in an independent transaction so FAILED login attempts survive outer rollback
+        requiresNewTx.executeWithoutResult(status -> jdbc.update(
+                "INSERT INTO tq_login_log (tenant_id, user_id, staff_id, org_id, username, channel, platform, client_id, client_name, ip_address, result, message) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                tenantId,
+                userId,
+                staffId,
+                orgId,
+                truncate(str(username), 128),
+                truncate(strOrDefault(channel, "BROWSER"), 32),
+                truncate(strOrDefault(platform, "Web Browser"), 128),
+                truncate(strOrDefault(clientId, "stellar-portal-web"), 128),
+                truncate(strOrDefault(clientName, "星垣统一门户 (Portal)"), 128),
+                truncate(strOrDefault(ipAddress, "127.0.0.1"), 64),
+                truncate(strOrDefault(result, "SUCCESS"), 32),
+                truncate(str(message), 255)
+        ));
+    }
+
+    @Override
+    public TianquanPageData<Map<String, Object>> queryMyPage(
+            ActorContext actor,
+            String result,
+            String keyword,
+            TianquanPageQuery pageQuery
+    ) {
+        if (!permissionEvaluator.hasActionPermission(actor, "portal:profile:loginLogs")
+                && !permissionEvaluator.hasMenuPermission(actor, "portal.page.profile")) {
+            throw TianquanBizException.forbidden("当前账号无权查看本人登录日志");
+        }
+        if (actor.userId() == null) {
+            return TianquanPageData.of(List.of(), 0L, pageQuery);
+        }
+
+        StringBuilder where = new StringBuilder("FROM tq_login_log l WHERE (l.user_id = ? OR (l.user_id IS NULL AND LOWER(l.username) = LOWER(?))) ");
+        List<Object> params = new ArrayList<>();
+        params.add(actor.userId());
+        params.add(actor.username());
+
+        if (result != null && !result.isBlank()) {
+            where.append("AND l.result = ? ");
+            params.add(result.trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().toLowerCase(java.util.Locale.ROOT) + "%";
+            where.append("AND (LOWER(l.ip_address) LIKE ? OR LOWER(l.platform) LIKE ? OR LOWER(l.client_name) LIKE ? OR LOWER(l.message) LIKE ?) ");
+            params.add(like);
+            params.add(like);
+            params.add(like);
+            params.add(like);
+        }
+
+        Long totalObj = jdbc.queryForObject("SELECT COUNT(*) " + where, Long.class, params.toArray());
+        long total = totalObj == null ? 0L : totalObj;
+
+        List<Object> pageParams = new ArrayList<>(params);
+        pageParams.add(pageQuery.pageSize());
+        pageParams.add(pageQuery.offset());
+
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT l.id, l.channel, l.platform, l.client_name, l.ip_address, l.result, l.message, l.login_at "
+                        + where
+                        + "ORDER BY l.login_at DESC, l.id DESC LIMIT ? OFFSET ?",
+                pageParams.toArray()
+        );
+        List<Map<String, Object>> out = new ArrayList<>(rows.size());
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", r.get("id"));
+            item.put("channel", r.get("channel"));
+            item.put("platform", r.get("platform"));
+            item.put("clientName", r.get("client_name"));
+            item.put("ipAddress", r.get("ip_address"));
+            item.put("result", r.get("result"));
+            item.put("message", r.get("message"));
+            item.put("loginAt", isoUtc(r.get("login_at")));
+            out.add(item);
+        }
+        return TianquanPageData.of(out, total, pageQuery);
+    }
+
+    @Override
+    public TianquanPageData<Map<String, Object>> queryAdminPage(
+            ActorContext actor,
+            String username,
+            String channel,
+            String result,
+            String ipAddress,
+            String keyword,
+            TianquanPageQuery pageQuery
+    ) {
+        String scope = permissionEvaluator.resolveWidestMenuScope(actor, "tianquan.page.security.loginLogs");
+        if (scope == null) {
+            throw TianquanBizException.forbidden("当前账号无权查看登录日志");
+        }
+
+        StringBuilder where = new StringBuilder(
+                "FROM tq_login_log l "
+                        + "LEFT JOIN tq_tenant t ON t.id = l.tenant_id "
+                        + "LEFT JOIN tq_user u ON u.id = l.user_id "
+                        + "LEFT JOIN tq_org o ON o.id = l.org_id "
+                        + "WHERE 1=1 "
+        );
+        List<Object> params = new ArrayList<>();
+
+        if (!actor.superAdmin()) {
+            where.append("AND l.tenant_id = ? ");
+            params.add(actor.tenantId());
+        }
+        // Apply RBAC data scope
+        if ("SELF".equals(scope)) {
+            where.append("AND l.user_id = ? ");
+            params.add(actor.userId());
+        } else if (("ORG".equals(scope) || "ORG_AND_SUB".equals(scope)) && actor.orgId() != null) {
+            where.append("AND l.org_id = ? ");
+            params.add(actor.orgId());
+        }
+
+        if (username != null && !username.isBlank()) {
+            where.append("AND LOWER(l.username) LIKE ? ");
+            params.add("%" + username.trim().toLowerCase(java.util.Locale.ROOT) + "%");
+        }
+        if (channel != null && !channel.isBlank()) {
+            where.append("AND l.channel = ? ");
+            params.add(channel.trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        if (result != null && !result.isBlank()) {
+            where.append("AND l.result = ? ");
+            params.add(result.trim().toUpperCase(java.util.Locale.ROOT));
+        }
+        if (ipAddress != null && !ipAddress.isBlank()) {
+            where.append("AND LOWER(l.ip_address) LIKE ? ");
+            params.add("%" + ipAddress.trim().toLowerCase(java.util.Locale.ROOT) + "%");
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().toLowerCase(java.util.Locale.ROOT) + "%";
+            where.append("AND (LOWER(l.username) LIKE ? OR LOWER(l.platform) LIKE ? OR LOWER(l.client_name) LIKE ? OR LOWER(l.message) LIKE ?) ");
+            params.add(like);
+            params.add(like);
+            params.add(like);
+            params.add(like);
+        }
+
+        Long totalObj = jdbc.queryForObject("SELECT COUNT(*) " + where, Long.class, params.toArray());
+        long total = totalObj == null ? 0L : totalObj;
+
+        List<Object> pageParams = new ArrayList<>(params);
+        pageParams.add(pageQuery.pageSize());
+        pageParams.add(pageQuery.offset());
+
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT l.id, l.tenant_id, t.code AS tenant_code, l.user_id, l.staff_id, l.org_id, o.name AS org_name, "
+                        + "l.username, COALESCE(NULLIF(u.display_name, ''), u.real_name, l.username) AS display_name, "
+                        + "l.channel, l.platform, l.client_id, l.client_name, l.ip_address, l.result, l.message, l.login_at "
+                        + where
+                        + "ORDER BY l.login_at DESC, l.id DESC LIMIT ? OFFSET ?",
+                pageParams.toArray()
+        );
+        List<Map<String, Object>> out = new ArrayList<>(rows.size());
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", r.get("id"));
+            item.put("tenantId", r.get("tenant_id"));
+            item.put("tenantCode", r.get("tenant_code"));
+            item.put("userId", r.get("user_id"));
+            item.put("staffId", r.get("staff_id"));
+            item.put("orgId", r.get("org_id"));
+            item.put("orgName", r.get("org_name"));
+            item.put("username", r.get("username"));
+            item.put("displayName", r.get("display_name"));
+            item.put("channel", r.get("channel"));
+            item.put("platform", r.get("platform"));
+            item.put("clientId", r.get("client_id"));
+            item.put("clientName", r.get("client_name"));
+            item.put("ipAddress", r.get("ip_address"));
+            item.put("result", r.get("result"));
+            item.put("message", r.get("message"));
+            item.put("loginAt", isoUtc(r.get("login_at")));
+            out.add(item);
+        }
+        return TianquanPageData.of(out, total, pageQuery);
+    }
+
+    private String truncate(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+}

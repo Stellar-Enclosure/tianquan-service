@@ -1,6 +1,7 @@
 package top.egon.cola.platform.tianquan.adapter.web;
 
 import org.springframework.web.bind.annotation.*;
+import top.egon.cola.platform.tianquan.application.LoginLogApplicationService;
 import top.egon.cola.platform.tianquan.application.OAuthSecurityApplicationService;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
@@ -15,10 +16,16 @@ import java.util.Map;
 public class TianquanOAuthSecurityController {
 
     private final OAuthSecurityApplicationService service;
+    private final LoginLogApplicationService loginLogService;
     private final ActorContextResolver actorResolver;
 
-    public TianquanOAuthSecurityController(OAuthSecurityApplicationService service, ActorContextResolver actorResolver) {
+    public TianquanOAuthSecurityController(
+            OAuthSecurityApplicationService service,
+            LoginLogApplicationService loginLogService,
+            ActorContextResolver actorResolver
+    ) {
         this.service = service;
+        this.loginLogService = loginLogService;
         this.actorResolver = actorResolver;
     }
 
@@ -143,6 +150,21 @@ public class TianquanOAuthSecurityController {
     public TianquanApiResponse<Map<String, Object>> revokeSingleSession(@PathVariable long id, @RequestBody(required = false) Map<String, Object> body) {
         String reason = body == null || body.get("reason") == null ? null : String.valueOf(body.get("reason"));
         return TianquanApiResponse.ok(service.revokeSingleSession(actorResolver.requireActor(), id, reason));
+    }
+
+    // 3.5 Login Logs (Identity & Security -> Login Logs, RBAC data-scoped)
+    @GetMapping("/security/login-logs/page")
+    public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageLoginLogs(
+            @RequestParam(required = false) String username,
+            @RequestParam(required = false) String channel,
+            @RequestParam(required = false) String result,
+            @RequestParam(required = false) String ipAddress,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer pageNo,
+            @RequestParam(required = false) Integer pageSize) {
+        return TianquanApiResponse.ok(loginLogService.queryAdminPage(
+                actorResolver.requireActor(), username, channel, result, ipAddress, keyword,
+                TianquanPageQuery.of(pageNo, pageSize)));
     }
 
     // 4. Signing Keys (JWKS RS256)
