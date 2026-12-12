@@ -49,6 +49,7 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
     private final String gatewayName;
     private final String sectionName;
     private final String baseDomain;
+    private final String tianshuUpstreamHost;
     private final ObjectMapper objectMapper;
     private volatile HttpClient k8sClient;
 
@@ -58,12 +59,16 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
             @Value("${tianquan.gateway.name:stellar-test-gw}") String gatewayName,
             @Value("${tianquan.gateway.section-name:tenant-entry-https}") String sectionName,
             @Value("${tianquan.gateway.base-domain:stellar.k8s.internal.egon.top}") String baseDomain,
+            @Value("${tianquan.gateway.tianshu-upstream-host:tianshu.test.stellar.k8s.internal.egon.top}") String tianshuUpstreamHost,
             ObjectMapper objectMapper) {
         this.enabled = enabled;
         this.namespace = namespace == null || namespace.isBlank() ? "ziwei-test" : namespace.trim();
         this.gatewayName = gatewayName == null || gatewayName.isBlank() ? "stellar-test-gw" : gatewayName.trim();
         this.sectionName = sectionName == null || sectionName.isBlank() ? "tenant-entry-https" : sectionName.trim();
         this.baseDomain = baseDomain == null || baseDomain.isBlank() ? "stellar.k8s.internal.egon.top" : baseDomain.trim().toLowerCase(Locale.ROOT);
+        this.tianshuUpstreamHost = tianshuUpstreamHost == null || tianshuUpstreamHost.isBlank()
+                ? "tianshu.test." + this.baseDomain
+                : tianshuUpstreamHost.trim().toLowerCase(Locale.ROOT);
         this.objectMapper = objectMapper;
     }
 
@@ -293,7 +298,7 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
         return switch (appCode) {
             case "tianshu" -> routeEnvelope(tenantCode + "-tianshu", tenantCode, domain, List.of(
                     redirectRule("/tianshu", "/tianshu/"),
-                    prefixRewriteRule("/tianshu/api", "/api", "tianshu-admin-http", 18080),
+                    prefixRewriteRule("/tianshu/api", "/api", "tianshu-admin-http", 18080, tianshuUpstreamHost),
                     prefixRewriteRule("/tianshu", "/", "tianshu-web-path", 8080)
             ));
             case "yuheng" -> routeEnvelope(tenantCode + "-yuheng", tenantCode, domain, List.of(
@@ -389,11 +394,21 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
     }
 
     private Map<String, Object> prefixRewriteRule(String prefix, String replacePrefix, String svcName, int port) {
+        return prefixRewriteRule(prefix, replacePrefix, svcName, port, null);
+    }
+
+    private Map<String, Object> prefixRewriteRule(
+            String prefix, String replacePrefix, String svcName, int port, String rewriteHostname) {
+        Map<String, Object> urlRewrite = new LinkedHashMap<>();
+        if (rewriteHostname != null && !rewriteHostname.isBlank()) {
+            urlRewrite.put("hostname", rewriteHostname);
+        }
+        urlRewrite.put("path", Map.of("type", "ReplacePrefixMatch", "replacePrefixMatch", replacePrefix));
         return Map.of(
                 "matches", List.of(Map.of("path", Map.of("type", "PathPrefix", "value", prefix))),
                 "filters", List.of(Map.of(
                         "type", "URLRewrite",
-                        "urlRewrite", Map.of("path", Map.of("type", "ReplacePrefixMatch", "replacePrefixMatch", replacePrefix))
+                        "urlRewrite", urlRewrite
                 )),
                 "backendRefs", List.of(Map.of(
                         "group", "",
