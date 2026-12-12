@@ -46,3 +46,9 @@ tianquan:
     db-url: ${TIANQUAN_TIANSHU_DB_URL:}
     db-username: ${TIANQUAN_TIANSHU_DB_USERNAME:}
     db-password: ${TIANQUAN_TIANSHU_DB_PASSWORD:}
+  gateway:
+    enabled: ${TIANQUAN_GATEWAY_ENABLED:false}
+    namespace: ${TIANQUAN_GATEWAY_NAMESPACE:ziwei-test}
+    name: ${TIANQUAN_GATEWAY_NAME:stellar-test-gw}
+    section-name: ${TIANQUAN_GATEWAY_SECTION_NAME:tenant-entry-https}
+    base-domain: ${TIANQUAN_GATEWAY_BASE_DOMAIN:stellar.k8s.internal.egon.top}

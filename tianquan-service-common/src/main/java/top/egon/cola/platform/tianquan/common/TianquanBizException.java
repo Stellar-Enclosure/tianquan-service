@@ -24,6 +24,10 @@ public class TianquanBizException extends RuntimeException {
         return new TianquanBizException(403, message);
     }
 
+    public static TianquanBizException notFound(String message) {
+        return new TianquanBizException(404, message);
+    }
+
     public static TianquanBizException conflict(String message) {
         return new TianquanBizException(409, message);
     }

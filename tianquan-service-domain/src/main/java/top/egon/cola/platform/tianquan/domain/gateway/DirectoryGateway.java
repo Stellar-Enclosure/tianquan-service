@@ -7,9 +7,12 @@ import java.util.Map;
 
 public interface DirectoryGateway {
     List<Map<String, Object>> listTenants(ActorContext actor, String name, String code, String status);
+    Map<String, Object> getTenantGatewayMeta(ActorContext actor);
     Map<String, Object> createTenant(ActorContext actor, Map<String, Object> body);
     Map<String, Object> updateTenant(ActorContext actor, long id, Map<String, Object> body);
     Map<String, Object> updateTenantApps(ActorContext actor, long id, Map<String, Object> body);
+    Map<String, Object> syncTenantRoutes(ActorContext actor, long id);
+    void deleteTenant(ActorContext actor, long id);
 
     List<Map<String, Object>> listRegionLevels(ActorContext actor);
     List<Map<String, Object>> saveRegionLevels(ActorContext actor, List<Map<String, Object>> levels);

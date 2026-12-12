@@ -17,10 +17,15 @@ public class AuthApplicationService {
         this.authGateway = authGateway;
     }
 
+    @Transactional(readOnly = true)
+    public Map<String, Object> resolveTenantByHost(String host) {
+        return authGateway.resolveTenantByHost(host);
+    }
+
     @Transactional
-    public Map<String, Object> login(String tenantCode, String username, String password,
+    public Map<String, Object> login(String tenantCode, String requestHost, String username, String password,
                                      String channel, String platform, String ip) {
-        return authGateway.login(tenantCode, username, password, channel, platform, ip);
+        return authGateway.login(tenantCode, requestHost, username, password, channel, platform, ip);
     }
 
     @Transactional

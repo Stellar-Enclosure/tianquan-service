@@ -22,6 +22,11 @@ public class DirectoryApplicationService {
         return directoryGateway.listTenants(actor, name, code, status);
     }
 
+    @Transactional(readOnly = true)
+    public Map<String, Object> getTenantGatewayMeta(ActorContext actor) {
+        return directoryGateway.getTenantGatewayMeta(actor);
+    }
+
     @Transactional
     public Map<String, Object> createTenant(ActorContext actor, Map<String, Object> body) {
         return directoryGateway.createTenant(actor, body);
@@ -35,6 +40,16 @@ public class DirectoryApplicationService {
     @Transactional
     public Map<String, Object> updateTenantApps(ActorContext actor, long id, Map<String, Object> body) {
         return directoryGateway.updateTenantApps(actor, id, body);
+    }
+
+    @Transactional
+    public Map<String, Object> syncTenantRoutes(ActorContext actor, long id) {
+        return directoryGateway.syncTenantRoutes(actor, id);
+    }
+
+    @Transactional
+    public void deleteTenant(ActorContext actor, long id) {
+        directoryGateway.deleteTenant(actor, id);
     }
 
     @Transactional(readOnly = true)

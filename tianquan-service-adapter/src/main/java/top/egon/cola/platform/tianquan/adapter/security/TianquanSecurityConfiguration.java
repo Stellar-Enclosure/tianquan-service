@@ -37,8 +37,10 @@ public class TianquanSecurityConfiguration {
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
+                                "/api/v1/tianquan/auth/resolve-tenant",
                                 "/api/v1/tianquan/auth/login",
                                 "/api/v1/tianquan/auth/logout",
+                                "/api/v1/tianquan/portal/config.js",
                                 "/api/v1/tianquan/security/jwks",
                                 "/.well-known/**",
                                 "/actuator/health/**",

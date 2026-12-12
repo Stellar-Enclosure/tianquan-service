@@ -5,6 +5,7 @@ import org.springframework.stereotype.Repository;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.domain.gateway.AuthGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
+import top.egon.cola.platform.tianquan.domain.gateway.TenantGatewayRouteGateway;
 import top.egon.cola.platform.tianquan.domain.rbac.RolePolicy;
 import top.egon.cola.platform.tianquan.domain.security.JwksKeyGenerator;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
@@ -31,19 +32,63 @@ public class JdbcAuthGateway implements AuthGateway {
     private final JdbcTemplate jdbc;
     private final TianquanJsonSupport json;
     private final OperationLogGateway opLog;
+    private final TenantGatewayRouteGateway routeGateway;
 
-    public JdbcAuthGateway(JdbcTemplate jdbc, TianquanJsonSupport json, OperationLogGateway opLog) {
+    public JdbcAuthGateway(JdbcTemplate jdbc, TianquanJsonSupport json, OperationLogGateway opLog, TenantGatewayRouteGateway routeGateway) {
         this.jdbc = jdbc;
         this.json = json;
         this.opLog = opLog;
+        this.routeGateway = routeGateway;
     }
 
     @Override
-    public Map<String, Object> login(String tenantCode, String username, String password, String channel, String platform, String ip) {
+    public Map<String, Object> resolveTenantByHost(String host) {
+        String normalized = normalizeHost(host);
+        if (normalized.isEmpty()) {
+            throw TianquanBizException.badRequest("缺少访问域名");
+        }
+        Map<String, Object> matched = findTenantRowByHost(normalized);
+        if (matched == null) {
+            throw TianquanBizException.notFound("当前域名未绑定租户: " + normalized);
+        }
+        if (!"ACTIVE".equals(matched.get("status"))) {
+            throw TianquanBizException.forbidden("当前域名对应的租户已停用: " + matched.get("name"));
+        }
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("id", matched.get("id"));
+        view.put("code", matched.get("code"));
+        view.put("name", matched.get("name"));
+        view.put("subdomain", matched.get("subdomain"));
+        view.put("domain", matched.get("domain"));
+        view.put("status", matched.get("status"));
+        view.put("baseDomain", routeGateway.baseDomain());
+        return view;
+    }
+
+    @Override
+    public Map<String, Object> login(String tenantCode, String requestHost, String username, String password, String channel, String platform, String ip) {
         if (username == null || username.isBlank() || password == null || password.isBlank()) {
             throw TianquanBizException.badRequest("账号和密码不能为空");
         }
-        String effTenantCode = (tenantCode == null || tenantCode.isBlank()) ? "control" : tenantCode.trim();
+        String normalizedHost = normalizeHost(requestHost);
+        Map<String, Object> hostTenant = normalizedHost.isEmpty() ? null : findTenantRowByHost(normalizedHost);
+
+        String effTenantCode;
+        if (hostTenant != null) {
+            if (!"ACTIVE".equals(hostTenant.get("status"))) {
+                throw TianquanBizException.forbidden("当前域名对应的租户已停用");
+            }
+            String hostCode = str(hostTenant.get("code"));
+            if (tenantCode != null && !tenantCode.isBlank() && !hostCode.equalsIgnoreCase(tenantCode.trim())) {
+                throw TianquanBizException.forbidden("当前访问域名仅允许登录租户 " + hostCode);
+            }
+            effTenantCode = hostCode;
+        } else if (isLocalHost(normalizedHost)) {
+            effTenantCode = (tenantCode == null || tenantCode.isBlank()) ? "control" : tenantCode.trim();
+        } else {
+            throw TianquanBizException.notFound("当前域名未绑定有效租户: " + normalizedHost);
+        }
+
         List<Map<String, Object>> tenants = jdbc.queryForList(
                 "SELECT id, code, name FROM tq_tenant WHERE deleted = FALSE AND status = 'ACTIVE' AND code = ?", effTenantCode);
         if (tenants.isEmpty()) throw TianquanBizException.badRequest("租户不存在或已停用: " + effTenantCode);
@@ -205,5 +250,42 @@ public class JdbcAuthGateway implements AuthGateway {
 
         return new MePermissionsView(actor.tenantId(), actor.tenantCode(), actor.superAdmin(),
                 actor.userId(), actor.staffId(), actor.username(), realName, subscribedApps, roleCodes, roleNames, pageCodes, actionCodes, menus);
+    }
+
+    private Map<String, Object> findTenantRowByHost(String normalizedHost) {
+        List<Map<String, Object>> byDomain = jdbc.queryForList(
+                "SELECT id, code, name, subdomain, domain, status FROM tq_tenant WHERE deleted = FALSE AND LOWER(domain) = ? LIMIT 1",
+                normalizedHost);
+        if (!byDomain.isEmpty()) {
+            return byDomain.getFirst();
+        }
+        String suffix = "." + routeGateway.baseDomain();
+        if (normalizedHost.endsWith(suffix) && normalizedHost.length() > suffix.length()) {
+            String sub = normalizedHost.substring(0, normalizedHost.length() - suffix.length());
+            List<Map<String, Object>> bySub = jdbc.queryForList(
+                    "SELECT id, code, name, subdomain, domain, status FROM tq_tenant WHERE deleted = FALSE AND LOWER(subdomain) = ? LIMIT 1",
+                    sub);
+            if (!bySub.isEmpty()) {
+                return bySub.getFirst();
+            }
+        }
+        return null;
+    }
+
+    private String normalizeHost(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String s = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.contains(",")) s = s.substring(0, s.indexOf(',')).trim();
+        int colon = s.indexOf(':');
+        return colon > 0 ? s.substring(0, colon) : s;
+    }
+
+    private boolean isLocalHost(String host) {
+        return host.isEmpty()
+                || "localhost".equals(host)
+                || "127.0.0.1".equals(host)
+                || "::1".equals(host)
+                || "[::1]".equals(host)
+                || host.endsWith(".svc.cluster.local");
     }
 }

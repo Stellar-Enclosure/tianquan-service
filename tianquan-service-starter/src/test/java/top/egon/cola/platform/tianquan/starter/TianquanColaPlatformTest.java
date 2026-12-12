@@ -189,4 +189,83 @@ class TianquanColaPlatformTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + tenantAdminToken))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void shouldResolveTenantByHostAndManageSubdomainCiliumRoutes() throws Exception {
+        // 1. Public resolve-tenant by host
+        mockMvc.perform(get("/api/v1/tianquan/auth/resolve-tenant")
+                        .param("host", "test1.stellar.k8s.internal.egon.top"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.code").value("test1"))
+                .andExpect(jsonPath("$.data.subdomain").value("test1"))
+                .andExpect(jsonPath("$.data.domain").value("test1.stellar.k8s.internal.egon.top"));
+
+        // Unknown host -> 404
+        mockMvc.perform(get("/api/v1/tianquan/auth/resolve-tenant")
+                        .param("host", "nonexistent.stellar.k8s.internal.egon.top"))
+                .andExpect(status().isNotFound());
+
+        // 2. Host-derived login without tenantCode logs into test1
+        mockMvc.perform(post("/api/v1/tianquan/auth/login")
+                        .header("X-Forwarded-Host", "test1.stellar.k8s.internal.egon.top")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "username", "tenant-admin",
+                                "password", "Tenant@2026"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tenantCode").value("test1"));
+
+        // Cross-tenant spoofing on test1 host -> 403
+        mockMvc.perform(post("/api/v1/tianquan/auth/login")
+                        .header("X-Forwarded-Host", "test1.stellar.k8s.internal.egon.top")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "tenantCode", "control",
+                                "username", "stellar-tester",
+                                "password", "Stellar@2026"
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // 3. Create tenant with subdomain & sync Cilium route status + portal config.js
+        String superToken = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "Gateway Test");
+        MvcResult createRes = mockMvc.perform(post("/api/v1/tianquan/tenants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "code", "acme",
+                                "name", "星垣示范企业",
+                                "subdomain", "acme",
+                                "subscribedApps", List.of("tianquan", "tianxuan"),
+                                "status", "ACTIVE"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.subdomain").value("acme"))
+                .andExpect(jsonPath("$.data.domain").value("acme.stellar.k8s.internal.egon.top"))
+                .andExpect(jsonPath("$.data.routeSyncStatus").isNotEmpty())
+                .andReturn();
+        Map<String, Object> created = mapper.readValue(createRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        @SuppressWarnings("unchecked")
+        long acmeId = ((Number) ((Map<String, Object>) created.get("data")).get("id")).longValue();
+
+        // Sync routes explicitly
+        mockMvc.perform(post("/api/v1/tianquan/tenants/" + acmeId + "/sync-routes")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.routes.length()").value(4));
+
+        // Dynamic portal config.js reflects host origin
+        MvcResult cfgRes = mockMvc.perform(get("/api/v1/tianquan/portal/config.js")
+                        .header("X-Forwarded-Host", "acme.stellar.k8s.internal.egon.top"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(cfgRes.getResponse().getContentAsString())
+                .contains("https://acme.stellar.k8s.internal.egon.top/tianquan/")
+                .contains("https://acme.stellar.k8s.internal.egon.top/tianxuan/");
+
+        // Cleanup acme
+        mockMvc.perform(delete("/api/v1/tianquan/tenants/" + acmeId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk());
+    }
 }

@@ -29,6 +29,11 @@ public class TianquanDirectoryController {
         return TianquanApiResponse.ok(service.listTenants(actorResolver.requireActor(), name, code, status));
     }
 
+    @GetMapping("/tenants/gateway-meta")
+    public TianquanApiResponse<Map<String, Object>> getTenantGatewayMeta() {
+        return TianquanApiResponse.ok(service.getTenantGatewayMeta(actorResolver.requireActor()));
+    }
+
     @PostMapping("/tenants")
     public TianquanApiResponse<Map<String, Object>> createTenant(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createTenant(actorResolver.requireActor(), body));
@@ -42,6 +47,17 @@ public class TianquanDirectoryController {
     @PutMapping("/tenants/{id}/apps")
     public TianquanApiResponse<Map<String, Object>> updateTenantApps(@PathVariable long id, @RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.updateTenantApps(actorResolver.requireActor(), id, body));
+    }
+
+    @PostMapping("/tenants/{id}/sync-routes")
+    public TianquanApiResponse<Map<String, Object>> syncTenantRoutes(@PathVariable long id) {
+        return TianquanApiResponse.ok(service.syncTenantRoutes(actorResolver.requireActor(), id));
+    }
+
+    @DeleteMapping("/tenants/{id}")
+    public TianquanApiResponse<Void> deleteTenant(@PathVariable long id) {
+        service.deleteTenant(actorResolver.requireActor(), id);
+        return TianquanApiResponse.ok("租户已删除并清理 Cilium 路由", null);
     }
 
     // 2. Regions & Levels

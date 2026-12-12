@@ -7,6 +7,7 @@ import top.egon.cola.platform.tianquan.domain.directory.DirectoryPolicy;
 import top.egon.cola.platform.tianquan.domain.gateway.DirectoryGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.RbacGateway;
+import top.egon.cola.platform.tianquan.domain.gateway.TenantGatewayRouteGateway;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
 import top.egon.cola.platform.tianquan.infrastructure.json.TianquanJsonSupport;
 
@@ -24,35 +25,41 @@ import static top.egon.cola.platform.tianquan.infrastructure.gateway.JdbcSupport
 @Repository
 public class JdbcDirectoryGateway implements DirectoryGateway {
 
+    private static final java.util.regex.Pattern SUBDOMAIN_PATTERN = java.util.regex.Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$");
+
     private final JdbcTemplate jdbc;
     private final TianquanJsonSupport json;
     private final RbacGateway rbac;
     private final OperationLogGateway opLog;
+    private final TenantGatewayRouteGateway routeGateway;
 
-    public JdbcDirectoryGateway(JdbcTemplate jdbc, TianquanJsonSupport json, RbacGateway rbac, OperationLogGateway opLog) {
+    public JdbcDirectoryGateway(JdbcTemplate jdbc, TianquanJsonSupport json, RbacGateway rbac, OperationLogGateway opLog, TenantGatewayRouteGateway routeGateway) {
         this.jdbc = jdbc;
         this.json = json;
         this.rbac = rbac;
         this.opLog = opLog;
+        this.routeGateway = routeGateway;
+    }
+
+    @Override
+    public Map<String, Object> getTenantGatewayMeta(ActorContext actor) {
+        actor.requireSuperAdmin();
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("enabled", routeGateway.isEnabled());
+        meta.put("namespace", routeGateway.namespace());
+        meta.put("gatewayName", routeGateway.gatewayName());
+        meta.put("baseDomain", routeGateway.baseDomain());
+        return meta;
     }
 
     @Override
     public List<Map<String, Object>> listTenants(ActorContext actor, String name, String code, String status) {
         actor.requireSuperAdmin();
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Map<String, Object> r : jdbc.queryForList("SELECT id, code, name, domain, subscribed_apps, contact_name, contact_phone, status, note FROM tq_tenant WHERE deleted = FALSE ORDER BY id")) {
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT id, code, name, subdomain, domain, subscribed_apps, contact_name, contact_phone, status, route_sync_status, route_sync_message, route_synced_at, note FROM tq_tenant WHERE deleted = FALSE ORDER BY id")) {
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("status"), status)) continue;
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", r.get("id"));
-            m.put("code", r.get("code"));
-            m.put("name", r.get("name"));
-            m.put("domain", r.get("domain"));
-            m.put("subscribedApps", json.parseStringList(r.get("subscribed_apps")));
-            m.put("contactName", r.get("contact_name"));
-            m.put("contactPhone", r.get("contact_phone"));
-            m.put("status", r.get("status"));
-            m.put("note", r.get("note"));
-            out.add(m);
+            out.add(toTenantMap(r));
         }
         return out;
     }
@@ -60,42 +67,181 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     @Override
     public Map<String, Object> createTenant(ActorContext actor, Map<String, Object> body) {
         actor.requireSuperAdmin();
-        String code = requireText(body, "code", "租户编码不能为空");
+        String code = requireText(body, "code", "租户编码不能为空").toLowerCase(java.util.Locale.ROOT);
         String name = requireText(body, "name", "租户名称不能为空");
+        String subdomain = normalizeAndValidateSubdomain(str(body.get("subdomain")), str(body.get("domain")), null);
+        String domain = subdomain.isEmpty() ? str(body.get("domain")).toLowerCase(java.util.Locale.ROOT) : routeGateway.buildDomain(subdomain);
+        String tenantStatus = strOrDefault(body.get("status"), "ACTIVE");
         List<String> apps = ensureTianquanIncluded(toStringList(body.get("subscribedApps")));
         long id = insertReturningId(jdbc,
-                "INSERT INTO tq_tenant (code, name, domain, subscribed_apps, contact_name, contact_phone, status, note, create_user, update_user) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                code, name, str(body.get("domain")), json.toJson(apps, "[\"tianquan\"]"),
+                "INSERT INTO tq_tenant (code, name, subdomain, domain, subscribed_apps, contact_name, contact_phone, status, note, create_user, update_user) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                code, name, subdomain, domain, json.toJson(apps, "[\"tianquan\"]"),
                 str(body.get("contactName")), str(body.get("contactPhone")),
-                strOrDefault(body.get("status"), "ACTIVE"), str(body.get("note")), actor.userId(), actor.userId());
+                tenantStatus, str(body.get("note")), actor.userId(), actor.userId());
         jdbc.update("INSERT INTO tq_region_level (tenant_id, level_no, level_name) VALUES (?, 1, '省 / 直辖市'), (?, 2, '地级市'), (?, 3, '区 / 县')", id, id, id);
         jdbc.update("INSERT INTO tq_emp_no_rule (tenant_id, prefix, date_format, seq_length, next_seq) VALUES (?, ?, 'YYYY', 4, 1)",
                 id, code.toUpperCase().substring(0, Math.min(4, code.length())));
-        opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_CREATE", "SUCCESS", Map.of("tenantId", id, "code", code, "name", name, "subscribedApps", apps));
-        return Map.of("id", id, "code", code, "name", name, "subscribedApps", apps);
+        TenantGatewayRouteGateway.RouteSyncResult syncRes = applyRouteSync(id, code, subdomain, tenantStatus, apps);
+        opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_CREATE", "SUCCESS",
+                Map.of("tenantId", id, "code", code, "name", name, "subdomain", subdomain, "domain", domain,
+                        "subscribedApps", apps, "routeSyncStatus", syncRes.status()));
+        return loadTenantById(id);
     }
 
     @Override
     public Map<String, Object> updateTenant(ActorContext actor, long id, Map<String, Object> body) {
         actor.requireSuperAdmin();
+        List<Map<String, Object>> existingRows = jdbc.queryForList(
+                "SELECT id, code, subdomain, domain, subscribed_apps FROM tq_tenant WHERE id = ? AND deleted = FALSE", id);
+        if (existingRows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
+        Map<String, Object> existing = existingRows.getFirst();
+        String code = str(existing.get("code"));
         String name = requireText(body, "name", "租户名称不能为空");
-        jdbc.update("UPDATE tq_tenant SET name = ?, domain = ?, contact_name = ?, contact_phone = ?, status = ?, note = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE",
-                name, str(body.get("domain")), str(body.get("contactName")), str(body.get("contactPhone")),
-                strOrDefault(body.get("status"), "ACTIVE"), str(body.get("note")), actor.userId(), id);
-        opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_UPDATE", "SUCCESS", Map.of("tenantId", id, "name", name));
-        return Map.of("id", id, "name", name);
+        String rawSub = body.containsKey("subdomain") ? str(body.get("subdomain")) : str(existing.get("subdomain"));
+        String rawDomain = body.containsKey("domain") ? str(body.get("domain")) : str(existing.get("domain"));
+        String subdomain = normalizeAndValidateSubdomain(rawSub, rawDomain, id);
+        String domain = subdomain.isEmpty() ? rawDomain.toLowerCase(java.util.Locale.ROOT) : routeGateway.buildDomain(subdomain);
+        String tenantStatus = strOrDefault(body.get("status"), "ACTIVE");
+        if ("control".equalsIgnoreCase(code) && !"ACTIVE".equalsIgnoreCase(tenantStatus)) {
+            throw TianquanBizException.badRequest("平台总控租户 control 不允许停用");
+        }
+        jdbc.update("UPDATE tq_tenant SET name = ?, subdomain = ?, domain = ?, contact_name = ?, contact_phone = ?, status = ?, note = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE",
+                name, subdomain, domain, str(body.get("contactName")), str(body.get("contactPhone")),
+                tenantStatus, str(body.get("note")), actor.userId(), id);
+        List<String> apps = json.parseStringList(existing.get("subscribed_apps"));
+        TenantGatewayRouteGateway.RouteSyncResult syncRes = applyRouteSync(id, code, subdomain, tenantStatus, apps);
+        opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_UPDATE", "SUCCESS",
+                Map.of("tenantId", id, "name", name, "subdomain", subdomain, "domain", domain,
+                        "status", tenantStatus, "routeSyncStatus", syncRes.status()));
+        return loadTenantById(id);
     }
 
     @Override
     public Map<String, Object> updateTenantApps(ActorContext actor, long id, Map<String, Object> body) {
         actor.requireSuperAdmin();
+        List<Map<String, Object>> existingRows = jdbc.queryForList(
+                "SELECT id, code, subdomain, status FROM tq_tenant WHERE id = ? AND deleted = FALSE", id);
+        if (existingRows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
+        Map<String, Object> existing = existingRows.getFirst();
         List<String> apps = ensureTianquanIncluded(toStringList(body.get("subscribedApps")));
         jdbc.update("UPDATE tq_tenant SET subscribed_apps = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE",
                 json.toJson(apps, "[\"tianquan\"]"), actor.userId(), id);
         List<String> cascaded = rbac.cascadePruneTenant(id);
+        TenantGatewayRouteGateway.RouteSyncResult syncRes = applyRouteSync(
+                id, str(existing.get("code")), str(existing.get("subdomain")), str(existing.get("status")), apps);
         opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_SUBSCRIPTION_UPDATE", "SUCCESS",
-                Map.of("tenantId", id, "subscribedApps", apps, "cascadedRoles", cascaded));
-        return Map.of("tenantId", id, "subscribedApps", apps, "cascadedRoles", cascaded);
+                Map.of("tenantId", id, "subscribedApps", apps, "cascadedRoles", cascaded, "routeSyncStatus", syncRes.status()));
+        return Map.of("tenantId", id, "subscribedApps", apps, "cascadedRoles", cascaded,
+                "routeSyncStatus", syncRes.status(), "routeSyncMessage", syncRes.message());
+    }
+
+    @Override
+    public Map<String, Object> syncTenantRoutes(ActorContext actor, long id) {
+        actor.requireSuperAdmin();
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, code, subdomain, domain, status, subscribed_apps FROM tq_tenant WHERE id = ? AND deleted = FALSE", id);
+        if (rows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
+        Map<String, Object> t = rows.getFirst();
+        String code = str(t.get("code"));
+        String subdomain = str(t.get("subdomain"));
+        if (subdomain.isEmpty()) {
+            subdomain = extractSubdomainFromDomain(str(t.get("domain")));
+            if (!subdomain.isEmpty()) {
+                jdbc.update("UPDATE tq_tenant SET subdomain = ?, domain = ?, update_time = CURRENT_TIMESTAMP WHERE id = ?",
+                        subdomain, routeGateway.buildDomain(subdomain), id);
+            }
+        }
+        List<String> apps = json.parseStringList(t.get("subscribed_apps"));
+        TenantGatewayRouteGateway.RouteSyncResult res = applyRouteSync(id, code, subdomain, str(t.get("status")), apps);
+        opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_ROUTE_SYNC", "FAILED".equals(res.status()) ? "FAIL" : "SUCCESS",
+                Map.of("tenantId", id, "code", code, "subdomain", subdomain, "domain", res.domain(),
+                        "routeSyncStatus", res.status(), "routes", res.routes(), "message", res.message()));
+        Map<String, Object> out = loadTenantById(id);
+        out.put("routes", res.routes());
+        return out;
+    }
+
+    @Override
+    public void deleteTenant(ActorContext actor, long id) {
+        actor.requireSuperAdmin();
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, code, name FROM tq_tenant WHERE id = ? AND deleted = FALSE", id);
+        if (rows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
+        String code = str(rows.getFirst().get("code"));
+        if ("control".equalsIgnoreCase(code)) {
+            throw TianquanBizException.badRequest("平台总控租户 control 不允许删除");
+        }
+        TenantGatewayRouteGateway.RouteSyncResult res = routeGateway.deleteTenantRoutes(code);
+        jdbc.update("UPDATE tq_tenant SET deleted = TRUE, status = 'DISABLED', route_sync_status = ?, route_sync_message = ?, route_synced_at = CURRENT_TIMESTAMP, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ?",
+                res.status(), res.message(), actor.userId(), id);
+        opLog.record(actor, "IAM_TENANT", "tianquan", "TENANT_DELETE", "SUCCESS",
+                Map.of("tenantId", id, "code", code, "routeSyncStatus", res.status()));
+    }
+
+    private TenantGatewayRouteGateway.RouteSyncResult applyRouteSync(long tenantId, String code, String subdomain, String status, List<String> apps) {
+        TenantGatewayRouteGateway.RouteSyncResult res = routeGateway.syncTenantRoutes(code, subdomain, status, apps);
+        jdbc.update("UPDATE tq_tenant SET route_sync_status = ?, route_sync_message = ?, route_synced_at = CURRENT_TIMESTAMP WHERE id = ?",
+                res.status(), res.message(), tenantId);
+        return res;
+    }
+
+    private String normalizeAndValidateSubdomain(String rawSubdomain, String rawDomain, Long excludeId) {
+        String sub = rawSubdomain == null ? "" : rawSubdomain.trim().toLowerCase(java.util.Locale.ROOT);
+        if (sub.isEmpty() && rawDomain != null && !rawDomain.isBlank()) {
+            sub = extractSubdomainFromDomain(rawDomain);
+        }
+        if (sub.isEmpty()) {
+            return "";
+        }
+        String suffix = "." + routeGateway.baseDomain();
+        if (sub.endsWith(suffix)) {
+            sub = sub.substring(0, sub.length() - suffix.length());
+        }
+        if (!SUBDOMAIN_PATTERN.matcher(sub).matches()) {
+            throw TianquanBizException.badRequest("子域名格式无效：仅支持小写字母、数字和中划线，且不能以中划线开头或结尾（长度 1-63）");
+        }
+        Integer dup = excludeId == null
+                ? jdbc.queryForObject("SELECT COUNT(*) FROM tq_tenant WHERE deleted = FALSE AND LOWER(subdomain) = ?", Integer.class, sub)
+                : jdbc.queryForObject("SELECT COUNT(*) FROM tq_tenant WHERE deleted = FALSE AND LOWER(subdomain) = ? AND id <> ?", Integer.class, sub, excludeId);
+        if (dup != null && dup > 0) {
+            throw TianquanBizException.badRequest("子域名已被其他租户占用: " + sub);
+        }
+        return sub;
+    }
+
+    private String extractSubdomainFromDomain(String rawDomain) {
+        if (rawDomain == null || rawDomain.isBlank()) return "";
+        String d = rawDomain.trim().toLowerCase(java.util.Locale.ROOT);
+        String suffix = "." + routeGateway.baseDomain();
+        if (d.endsWith(suffix) && d.length() > suffix.length()) {
+            return d.substring(0, d.length() - suffix.length());
+        }
+        return "";
+    }
+
+    private Map<String, Object> loadTenantById(long id) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, code, name, subdomain, domain, subscribed_apps, contact_name, contact_phone, status, route_sync_status, route_sync_message, route_synced_at, note FROM tq_tenant WHERE id = ?", id);
+        if (rows.isEmpty()) throw TianquanBizException.notFound("租户不存在");
+        return toTenantMap(rows.getFirst());
+    }
+
+    private Map<String, Object> toTenantMap(Map<String, Object> r) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", r.get("id"));
+        m.put("code", r.get("code"));
+        m.put("name", r.get("name"));
+        m.put("subdomain", r.get("subdomain"));
+        m.put("domain", r.get("domain"));
+        m.put("baseDomain", routeGateway.baseDomain());
+        m.put("subscribedApps", json.parseStringList(r.get("subscribed_apps")));
+        m.put("contactName", r.get("contact_name"));
+        m.put("contactPhone", r.get("contact_phone"));
+        m.put("status", r.get("status"));
+        m.put("routeSyncStatus", r.get("route_sync_status"));
+        m.put("routeSyncMessage", r.get("route_sync_message"));
+        m.put("routeSyncedAt", r.get("route_synced_at"));
+        m.put("note", r.get("note"));
+        return m;
     }
 
     @Override
