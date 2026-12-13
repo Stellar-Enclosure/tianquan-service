@@ -29,9 +29,19 @@ public class AuthApplicationService {
         return authGateway.login(tenantCode, requestHost, username, password, channel, platform, ip);
     }
 
+    @Transactional(readOnly = true)
+    public Map<String, Object> refresh(String refreshToken, String requestHost, String platform, String ip) {
+        return authGateway.refresh(refreshToken, requestHost, platform, ip);
+    }
+
+    @Transactional
+    public void logoutTokens(String accessToken, String refreshToken) {
+        authGateway.logoutTokens(accessToken, refreshToken);
+    }
+
     @Transactional
     public void logout(String sessionKey) {
-        authGateway.logout(sessionKey);
+        authGateway.logoutTokens(sessionKey, null);
     }
 
     @Transactional(readOnly = true)

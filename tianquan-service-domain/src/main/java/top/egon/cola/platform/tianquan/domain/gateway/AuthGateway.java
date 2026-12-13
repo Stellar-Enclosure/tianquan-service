@@ -9,7 +9,11 @@ import java.util.Map;
 public interface AuthGateway {
     Map<String, Object> resolveTenantByHost(String host);
     Map<String, Object> login(String tenantCode, String requestHost, String username, String password, String channel, String platform, String ip);
-    void logout(String sessionKey);
+    Map<String, Object> refresh(String refreshToken, String requestHost, String platform, String ip);
+    void logoutTokens(String accessToken, String refreshToken);
+    default void logout(String sessionKey) {
+        logoutTokens(sessionKey, null);
+    }
     ActorContext resolveByToken(String bearerToken);
     MePermissionsView loadMePermissions(ActorContext actor);
     MeDataScopeView loadMeDataScope(ActorContext actor, String appCode);

@@ -39,9 +39,14 @@ public class TianquanSecurityConfiguration {
                         .requestMatchers(
                                 "/api/v1/tianquan/auth/resolve-tenant",
                                 "/api/v1/tianquan/auth/login",
+                                "/api/v1/tianquan/auth/refresh",
                                 "/api/v1/tianquan/auth/logout",
+                                "/api/v1/tianquan/oauth2/token",
+                                "/api/v1/tianquan/oauth2/jwks",
                                 "/api/v1/tianquan/portal/config.js",
                                 "/api/v1/tianquan/security/jwks",
+                                "/oauth2/token",
+                                "/oauth2/jwks",
                                 "/.well-known/**",
                                 "/actuator/health/**",
                                 "/actuator/info"

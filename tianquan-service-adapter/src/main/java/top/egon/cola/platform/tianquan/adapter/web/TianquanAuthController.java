@@ -1,18 +1,23 @@
 package top.egon.cola.platform.tianquan.adapter.web;
 
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import top.egon.cola.platform.tianquan.application.AuthApplicationService;
 import top.egon.cola.platform.tianquan.application.OAuthSecurityApplicationService;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanAuthProperties;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
+import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.facade.MeDataScopeView;
 import top.egon.cola.platform.tianquan.facade.MePermissionsView;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -21,18 +26,24 @@ import java.util.Map;
 @RestController
 public class TianquanAuthController {
 
+    public static final String REFRESH_COOKIE_NAME = "tq_rt";
+    public static final String CSRF_HEADER = "X-Tianquan-Requested-By";
+
     private static final List<String> PORTAL_APPS = List.of("tianquan", "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan");
 
     private final AuthApplicationService authService;
     private final OAuthSecurityApplicationService securityService;
     private final ActorContextResolver actorResolver;
+    private final TianquanAuthProperties authProperties;
 
     public TianquanAuthController(AuthApplicationService authService,
                                   OAuthSecurityApplicationService securityService,
-                                  ActorContextResolver actorResolver) {
+                                  ActorContextResolver actorResolver,
+                                  TianquanAuthProperties authProperties) {
         this.authService = authService;
         this.securityService = securityService;
         this.actorResolver = actorResolver;
+        this.authProperties = authProperties;
     }
 
     @GetMapping("/api/v1/tianquan/auth/resolve-tenant")
@@ -44,40 +55,117 @@ public class TianquanAuthController {
     }
 
     @PostMapping("/api/v1/tianquan/auth/login")
-    public TianquanApiResponse<Map<String, Object>> login(
+    public ResponseEntity<TianquanApiResponse<Map<String, Object>>> login(
             @RequestBody Map<String, Object> body,
             HttpServletRequest request) {
         String tenantCode = str(body.get("tenantCode"));
         String username = str(body.get("username"));
         String password = str(body.get("password"));
         String channel = str(body.get("channel"));
-        String platform = str(body.get("platform"));
-        if (platform == null || platform.isBlank()) {
-            String ua = request.getHeader(HttpHeaders.USER_AGENT);
-            platform = ua != null && ua.length() > 64 ? ua.substring(0, 64) : (ua != null ? ua : "Web Browser");
-        }
-        String ip = request.getHeader("X-Forwarded-For");
-        if (ip == null || ip.isBlank()) {
-            ip = request.getRemoteAddr();
-        } else if (ip.contains(",")) {
-            ip = ip.substring(0, ip.indexOf(',')).trim();
-        }
+        String platform = resolvePlatform(body, request);
+        String ip = resolveClientIp(request);
         String requestHost = resolveRequestHost(request);
-        return TianquanApiResponse.ok(authService.login(tenantCode, requestHost, username, password, channel, platform, ip));
+
+        Map<String, Object> data = new LinkedHashMap<>(
+                authService.login(tenantCode, requestHost, username, password, channel, platform, ip)
+        );
+        String refreshToken = str(data.get("refreshToken"));
+        long refreshExpiresIn = data.get("refreshExpiresIn") instanceof Number n ? n.longValue() : 604800L;
+        boolean keepRefreshInBody = Boolean.TRUE.equals(body.get("returnRefreshToken"))
+                || !"web".equalsIgnoreCase(str(data.get("channel")));
+        if (!keepRefreshInBody) {
+            data.remove("refreshToken");
+        }
+
+        ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore());
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            builder.header(HttpHeaders.SET_COOKIE,
+                    buildRefreshCookie(refreshToken, refreshExpiresIn, request, requestHost).toString());
+        }
+        return builder.body(TianquanApiResponse.ok(data));
+    }
+
+    @PostMapping("/api/v1/tianquan/auth/refresh")
+    public ResponseEntity<TianquanApiResponse<Map<String, Object>>> refresh(
+            @RequestBody(required = false) Map<String, Object> body,
+            HttpServletRequest request) {
+        String requestHost = resolveRequestHost(request);
+        String cookieRt = extractRefreshCookie(request);
+        String bodyRt = body != null ? str(body.get("refreshToken")) : null;
+
+        if ((bodyRt == null || bodyRt.isBlank()) && cookieRt != null && !cookieRt.isBlank()) {
+            String csrf = request.getHeader(CSRF_HEADER);
+            if (csrf == null || csrf.isBlank()) {
+                throw TianquanBizException.forbidden("缺少跨站请求防护头 " + CSRF_HEADER);
+            }
+        }
+
+        String effectiveRt = (bodyRt != null && !bodyRt.isBlank()) ? bodyRt : cookieRt;
+        String platform = resolvePlatform(body, request);
+        String ip = resolveClientIp(request);
+
+        final Map<String, Object> data;
+        try {
+            data = new LinkedHashMap<>(authService.refresh(effectiveRt, requestHost, platform, ip));
+        } catch (TianquanBizException ex) {
+            ResponseEntity.BodyBuilder errBuilder = ResponseEntity.status(ex.getStatus())
+                    .cacheControl(CacheControl.noStore());
+            if (ex.getStatus() == 401 || ex.getStatus() == 403) {
+                errBuilder.header(HttpHeaders.SET_COOKIE, clearRefreshCookie(request, requestHost).toString());
+            }
+            return errBuilder.body(TianquanApiResponse.fail(ex.getStatus(), ex.getMessage()));
+        }
+
+        String rotatedRt = str(data.get("refreshToken"));
+        long refreshExpiresIn = data.get("refreshExpiresIn") instanceof Number n ? n.longValue() : 604800L;
+        boolean keepRefreshInBody = (body != null && Boolean.TRUE.equals(body.get("returnRefreshToken")))
+                || (bodyRt != null && !bodyRt.isBlank())
+                || !"web".equalsIgnoreCase(str(data.get("channel")));
+        if (!keepRefreshInBody) {
+            data.remove("refreshToken");
+        }
+
+        ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore());
+        if (rotatedRt != null && !rotatedRt.isBlank()) {
+            builder.header(HttpHeaders.SET_COOKIE,
+                    buildRefreshCookie(rotatedRt, refreshExpiresIn, request, requestHost).toString());
+        }
+        return builder.body(TianquanApiResponse.ok(data));
     }
 
     @PostMapping("/api/v1/tianquan/auth/logout")
-    public TianquanApiResponse<Void> logout(
+    public ResponseEntity<TianquanApiResponse<Void>> logout(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @RequestBody(required = false) Map<String, Object> body) {
-        String token = null;
+            @RequestBody(required = false) Map<String, Object> body,
+            HttpServletRequest request) {
+        String requestHost = resolveRequestHost(request);
+        String accessToken = null;
         if (authorization != null && authorization.startsWith("Bearer ")) {
-            token = authorization.substring(7).trim();
+            accessToken = authorization.substring(7).trim();
         } else if (body != null && body.get("accessToken") != null) {
-            token = String.valueOf(body.get("accessToken"));
+            accessToken = str(body.get("accessToken"));
         }
-        authService.logout(token);
-        return TianquanApiResponse.ok("已退出当前端会话", null);
+
+        String bodyRt = body != null ? str(body.get("refreshToken")) : null;
+        String cookieRt = extractRefreshCookie(request);
+        if ((accessToken == null || accessToken.isBlank())
+                && (bodyRt == null || bodyRt.isBlank())
+                && cookieRt != null && !cookieRt.isBlank()) {
+            String csrf = request.getHeader(CSRF_HEADER);
+            if (csrf == null || csrf.isBlank()) {
+                throw TianquanBizException.forbidden("缺少跨站请求防护头 " + CSRF_HEADER);
+            }
+        }
+
+        String effectiveRt = (bodyRt != null && !bodyRt.isBlank()) ? bodyRt : cookieRt;
+        authService.logoutTokens(accessToken, effectiveRt);
+
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, clearRefreshCookie(request, requestHost).toString())
+                .body(TianquanApiResponse.ok("已退出当前端会话", null));
     }
 
     @GetMapping("/api/v1/tianquan/me/permissions")
@@ -140,19 +228,91 @@ public class TianquanAuthController {
         return securityService.publicJwks();
     }
 
-    @GetMapping("/.well-known/openid-configuration")
+    @GetMapping({"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"})
     public Map<String, Object> openidConfiguration(HttpServletRequest request) {
-        String base = request.getScheme() + "://" + request.getServerName()
-                + ((request.getServerPort() == 80 || request.getServerPort() == 443) ? "" : ":" + request.getServerPort());
+        String host = resolveRequestHost(request);
+        String basePrefix;
+        if (!host.isBlank() && !isLocalHost(host) && !host.endsWith(".svc.cluster.local")) {
+            basePrefix = "https://" + host + "/tianquan";
+        } else {
+            basePrefix = request.getScheme() + "://" + request.getServerName()
+                    + ((request.getServerPort() == 80 || request.getServerPort() == 443) ? "" : ":" + request.getServerPort());
+        }
         Map<String, Object> doc = new LinkedHashMap<>();
-        doc.put("issuer", base);
-        doc.put("jwks_uri", base + "/.well-known/jwks.json");
-        doc.put("token_endpoint", base + "/api/v1/tianquan/auth/login");
-        doc.put("userinfo_endpoint", base + "/api/v1/tianquan/me/permissions");
+        doc.put("issuer", authProperties.getIssuer());
+        doc.put("jwks_uri", basePrefix + "/oauth2/jwks");
+        doc.put("token_endpoint", basePrefix + "/oauth2/token");
+        doc.put("userinfo_endpoint", basePrefix + "/api/v1/tianquan/me/permissions");
         doc.put("id_token_signing_alg_values_supported", List.of("RS256"));
-        doc.put("response_types_supported", List.of("code"));
-        doc.put("grant_types_supported", List.of("authorization_code", "refresh_token", "client_credentials"));
+        doc.put("token_endpoint_auth_methods_supported", List.of("client_secret_basic", "client_secret_post"));
+        doc.put("grant_types_supported", List.of("client_credentials", "refresh_token"));
         return doc;
+    }
+
+    private ResponseCookie buildRefreshCookie(String value, long maxAgeSec, HttpServletRequest req, String requestHost) {
+        return ResponseCookie.from(REFRESH_COOKIE_NAME, value)
+                .httpOnly(true)
+                .secure(isSecureRequest(req, requestHost))
+                .sameSite("Strict")
+                .path(resolveCookiePath(requestHost))
+                .maxAge(Duration.ofSeconds(Math.max(0L, maxAgeSec)))
+                .build();
+    }
+
+    private ResponseCookie clearRefreshCookie(HttpServletRequest req, String requestHost) {
+        return buildRefreshCookie("", 0L, req, requestHost);
+    }
+
+    private static String extractRefreshCookie(HttpServletRequest request) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) {
+            return null;
+        }
+        for (Cookie c : cookies) {
+            if (REFRESH_COOKIE_NAME.equals(c.getName()) && c.getValue() != null && !c.getValue().isBlank()) {
+                return c.getValue().trim();
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSecureRequest(HttpServletRequest request, String requestHost) {
+        if (request.isSecure()) {
+            return true;
+        }
+        String proto = request.getHeader("X-Forwarded-Proto");
+        if (proto != null && proto.toLowerCase(Locale.ROOT).startsWith("https")) {
+            return true;
+        }
+        return !isLocalHost(requestHost);
+    }
+
+    private static String resolveCookiePath(String requestHost) {
+        return isLocalHost(requestHost) ? "/" : "/tianquan/api/v1/tianquan/auth";
+    }
+
+    private static boolean isLocalHost(String host) {
+        return host == null || host.isBlank()
+                || "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host)
+                || "::1".equals(host);
+    }
+
+    private static String resolvePlatform(Map<String, Object> body, HttpServletRequest request) {
+        String platform = body != null && body.get("platform") != null ? String.valueOf(body.get("platform")).trim() : null;
+        if (platform == null || platform.isBlank()) {
+            String ua = request.getHeader(HttpHeaders.USER_AGENT);
+            platform = ua != null && ua.length() > 64 ? ua.substring(0, 64) : (ua != null ? ua : "Web Browser");
+        }
+        return platform;
+    }
+
+    private static String resolveClientIp(HttpServletRequest request) {
+        String ip = request.getHeader("X-Forwarded-For");
+        if (ip == null || ip.isBlank()) {
+            return request.getRemoteAddr();
+        }
+        return ip.contains(",") ? ip.substring(0, ip.indexOf(',')).trim() : ip.trim();
     }
 
     private String resolveRequestHost(HttpServletRequest request) {

@@ -21,7 +21,8 @@ import static top.egon.cola.platform.tianquan.infrastructure.gateway.JdbcSupport
 @Repository
 public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGateway {
 
-    private static final int MAX_RECENTS_PER_USER = 24;
+    private static final int MAX_FAVORITES_PER_USER = 12;
+    private static final int MAX_RECENTS_PER_USER = 12;
 
     private final JdbcTemplate jdbc;
 
@@ -116,6 +117,15 @@ public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGatewa
                             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     actor.tenantId(), userId, appCode, pageCode, pageUrl, pageTitle, groupLabel, nextSort);
         }
+
+        List<Long> allFavoriteIds = jdbc.queryForList(
+                "SELECT id FROM tq_user_page_star WHERE tenant_id = ? AND user_id = ? ORDER BY sort_order DESC, id DESC",
+                Long.class, actor.tenantId(), userId);
+        if (allFavoriteIds.size() > MAX_FAVORITES_PER_USER) {
+            for (int i = MAX_FAVORITES_PER_USER; i < allFavoriteIds.size(); i++) {
+                jdbc.update("DELETE FROM tq_user_page_star WHERE id = ?", allFavoriteIds.get(i));
+            }
+        }
         return listFavorites(actor, loadEffectiveSubscribedApps(actor.tenantId()));
     }
 
@@ -152,14 +162,14 @@ public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGatewa
                     "INSERT INTO tq_user_page_recent (tenant_id, user_id, app_code, page_code, page_url, page_title, group_label, visit_count, last_visited_at) "
                             + "VALUES (?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)",
                     actor.tenantId(), userId, appCode, pageCode, pageUrl, pageTitle, groupLabel);
+        }
 
-            List<Long> allIds = jdbc.queryForList(
-                    "SELECT id FROM tq_user_page_recent WHERE tenant_id = ? AND user_id = ? ORDER BY last_visited_at DESC, id DESC",
-                    Long.class, actor.tenantId(), userId);
-            if (allIds.size() > MAX_RECENTS_PER_USER) {
-                for (int i = MAX_RECENTS_PER_USER; i < allIds.size(); i++) {
-                    jdbc.update("DELETE FROM tq_user_page_recent WHERE id = ?", allIds.get(i));
-                }
+        List<Long> allIds = jdbc.queryForList(
+                "SELECT id FROM tq_user_page_recent WHERE tenant_id = ? AND user_id = ? ORDER BY last_visited_at DESC, id DESC",
+                Long.class, actor.tenantId(), userId);
+        if (allIds.size() > MAX_RECENTS_PER_USER) {
+            for (int i = MAX_RECENTS_PER_USER; i < allIds.size(); i++) {
+                jdbc.update("DELETE FROM tq_user_page_recent WHERE id = ?", allIds.get(i));
             }
         }
         return listRecents(actor, loadEffectiveSubscribedApps(actor.tenantId()));
@@ -185,6 +195,9 @@ public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGatewa
             item.put("createdAt", isoUtc(r.get("create_time")));
             out.add(item);
         }
+        if (out.size() > MAX_FAVORITES_PER_USER) {
+            return new ArrayList<>(out.subList(out.size() - MAX_FAVORITES_PER_USER, out.size()));
+        }
         return out;
     }
 
@@ -194,7 +207,7 @@ public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGatewa
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
                 "SELECT app_code, page_code, page_url, page_title, group_label, visit_count, last_visited_at "
-                        + "FROM tq_user_page_recent WHERE tenant_id = ? AND user_id = ? ORDER BY last_visited_at DESC, id DESC LIMIT 20",
+                        + "FROM tq_user_page_recent WHERE tenant_id = ? AND user_id = ? ORDER BY last_visited_at DESC, id DESC",
                 actor.tenantId(), actor.userId())) {
             String appCode = str(r.get("app_code"));
             if (!effectiveApps.contains(appCode)) continue;
@@ -208,6 +221,7 @@ public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGatewa
             item.put("visitCount", ((Number) r.get("visit_count")).intValue());
             item.put("lastVisitedAt", isoUtc(r.get("last_visited_at")));
             out.add(item);
+            if (out.size() >= MAX_RECENTS_PER_USER) break;
         }
         return out;
     }

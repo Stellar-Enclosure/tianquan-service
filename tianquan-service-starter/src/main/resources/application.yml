@@ -53,3 +53,26 @@ tianquan:
     name: ${TIANQUAN_GATEWAY_NAME:stellar-test-gw}
     section-name: ${TIANQUAN_GATEWAY_SECTION_NAME:tenant-entry-https}
     base-domain: ${TIANQUAN_GATEWAY_BASE_DOMAIN:stellar.k8s.internal.egon.top}
+  jwt:
+    keys-file: ${TIANQUAN_JWT_KEYS_FILE:/etc/stellar/jwt-signing/keys.json}
+    service-clients-file: ${TIANQUAN_JWT_SERVICE_CLIENTS_FILE:/etc/stellar/jwt-signing/service-clients.json}
+    ephemeral-fallback: ${TIANQUAN_JWT_EPHEMERAL_FALLBACK:true}
+    user-access-ttl: ${TIANQUAN_JWT_USER_ACCESS_TTL:15m}
+    user-refresh-ttl: ${TIANQUAN_JWT_USER_REFRESH_TTL:7d}
+    service-access-ttl: ${TIANQUAN_JWT_SERVICE_ACCESS_TTL:30m}
+  auth:
+    enabled: true
+    issuer: ${TIANQUAN_AUTH_ISSUER:https://tianquan.stellar.internal}
+    jwks-uri: ${TIANQUAN_AUTH_JWKS_URI:http://127.0.0.1:${SERVER_PORT:18120}/oauth2/jwks}
+    token-uri: ${TIANQUAN_AUTH_TOKEN_URI:http://127.0.0.1:${SERVER_PORT:18120}/oauth2/token}
+    trust-cert-path: ${TIANQUAN_AUTH_TRUST_CERT_PATH:/etc/stellar/trust/ca.crt}
+    redis:
+      enabled: ${TIANQUAN_AUTH_REDIS_ENABLED:false}
+      cluster: ${TIANQUAN_AUTH_REDIS_CLUSTER:true}
+      ssl: ${TIANQUAN_AUTH_REDIS_SSL:true}
+      host: ${TIANQUAN_AUTH_REDIS_HOST:redis-test-leader.data-test.svc.cluster.local}
+      port: ${TIANQUAN_AUTH_REDIS_PORT:6379}
+      username: ${TIANQUAN_AUTH_REDIS_USERNAME:}
+      password: ${TIANQUAN_AUTH_REDIS_PASSWORD:}
+      trust-cert-path: ${TIANQUAN_AUTH_REDIS_TRUST_CERT_PATH:/etc/stellar/trust/ca.crt}
+      key-prefix: ${TIANQUAN_AUTH_REDIS_KEY_PREFIX:tq:auth:sess}

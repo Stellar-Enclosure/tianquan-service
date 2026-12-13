@@ -304,6 +304,7 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
         return routeEnvelope(tenantCode + "-tianquan", tenantCode, domain, List.of(
                 redirectRule("/tianquan", "/tianquan/"),
                 prefixRewriteRule("/tianquan/api", "/api", "tianquan-service", 18120),
+                prefixRewriteRule("/tianquan/oauth2", "/oauth2", "tianquan-service", 18120),
                 prefixRewriteRule("/tianquan/.well-known", "/.well-known", "tianquan-service", 18120),
                 prefixRewriteRule("/tianquan", "/", "tianquan-web", 8080)
         ));

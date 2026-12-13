@@ -25,4 +25,5 @@ public interface OAuthSecurityGateway {
     Map<String, Object> publicJwks();
     Map<String, Object> rotateSigningKey(ActorContext actor, String reason);
     void revokeSigningKey(ActorContext actor, long id, String reason);
+    Map<String, Object> issueOAuth2Token(String grantType, String clientId, String clientSecret, String scope, String audience);
 }

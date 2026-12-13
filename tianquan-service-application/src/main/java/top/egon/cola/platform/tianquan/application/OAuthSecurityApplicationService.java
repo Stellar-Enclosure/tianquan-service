@@ -121,4 +121,10 @@ public class OAuthSecurityApplicationService {
     public void revokeSigningKey(ActorContext actor, long id, String reason) {
         oauthSecurityGateway.revokeSigningKey(actor, id, reason);
     }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> issueOAuth2Token(
+            String grantType, String clientId, String clientSecret, String scope, String audience) {
+        return oauthSecurityGateway.issueOAuth2Token(grantType, clientId, clientSecret, scope, audience);
+    }
 }

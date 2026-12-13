@@ -24,6 +24,7 @@
     </properties>
 
     <modules>
+        <module>tianquan-auth-starter</module>
         <module>tianquan-service-common</module>
         <module>tianquan-service-facade</module>
         <module>tianquan-service-domain</module>
@@ -35,6 +36,11 @@
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>top.egon</groupId>
+                <artifactId>tianquan-auth-starter</artifactId>
+                <version>0.1.0</version>
+            </dependency>
             <dependency>
                 <groupId>top.egon</groupId>
                 <artifactId>tianquan-service-common</artifactId>

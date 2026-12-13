@@ -2,12 +2,15 @@ package top.egon.cola.platform.tianquan.infrastructure.gateway;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanSessionStore;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.domain.gateway.OAuthSecurityGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
 import top.egon.cola.platform.tianquan.domain.security.JwksKeyGenerator;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
 import top.egon.cola.platform.tianquan.infrastructure.json.TianquanJsonSupport;
+import top.egon.cola.platform.tianquan.infrastructure.security.TianquanJwtIssuerService;
+import top.egon.cola.platform.tianquan.infrastructure.security.TianquanOAuth2ClientCredentialsService;
 
 import java.security.SecureRandom;
 import java.sql.Timestamp;
@@ -30,12 +33,25 @@ public class JdbcOAuthSecurityGateway implements OAuthSecurityGateway {
     private final JdbcTemplate jdbc;
     private final TianquanJsonSupport json;
     private final OperationLogGateway opLog;
+    private final TianquanJwtIssuerService jwtIssuer;
+    private final TianquanOAuth2ClientCredentialsService oauth2ClientCredentials;
+    private final TianquanSessionStore sessionStore;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public JdbcOAuthSecurityGateway(JdbcTemplate jdbc, TianquanJsonSupport json, OperationLogGateway opLog) {
+    public JdbcOAuthSecurityGateway(
+            JdbcTemplate jdbc,
+            TianquanJsonSupport json,
+            OperationLogGateway opLog,
+            TianquanJwtIssuerService jwtIssuer,
+            TianquanOAuth2ClientCredentialsService oauth2ClientCredentials,
+            TianquanSessionStore sessionStore
+    ) {
         this.jdbc = jdbc;
         this.json = json;
         this.opLog = opLog;
+        this.jwtIssuer = jwtIssuer;
+        this.oauth2ClientCredentials = oauth2ClientCredentials;
+        this.sessionStore = sessionStore;
     }
 
     @Override
@@ -115,7 +131,7 @@ public class JdbcOAuthSecurityGateway implements OAuthSecurityGateway {
         secureRandom.nextBytes(raw);
         String newSecret = "tq_sec_" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
         jdbc.update("UPDATE tq_oauth_client SET secret_hash = ?, secret_version = secret_version + 1, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE",
-                "{sha256}" + Integer.toHexString(newSecret.hashCode()), id);
+                TianquanOAuth2ClientCredentialsService.sha256V2Hash(newSecret), id);
         Integer ver = jdbc.queryForObject("SELECT secret_version FROM tq_oauth_client WHERE id = ?", Integer.class, id);
         opLog.record(actor, "OAUTH2", "tianquan", "CLIENT_SECRET_ROTATE", "SUCCESS", Map.of("oauthClientId", id, "secretVersion", ver, "reason", str(reason)));
         return Map.of("oauthClientId", id, "secretVersion", ver, "newSecretOnce", newSecret);
@@ -200,8 +216,17 @@ public class JdbcOAuthSecurityGateway implements OAuthSecurityGateway {
         if (rows.isEmpty()) throw TianquanBizException.badRequest("在线会话不存在或已下线: " + sessionId);
         Map<String, Object> target = rows.getFirst();
         long tid = ((Number) target.get("tenant_id")).longValue();
+        long uid = ((Number) target.get("user_id")).longValue();
         if (!actor.superAdmin() && tid != actor.tenantId()) throw TianquanBizException.forbidden("无权下线其他租户的设备会话");
         jdbc.update("UPDATE tq_device_session SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP WHERE id = ?", sessionId);
+        String channel = str(target.get("channel"));
+        String skey = str(target.get("session_key"));
+        if (!skey.isEmpty()) {
+            sessionStore.revokeBySessionId(tid, uid, skey);
+        }
+        if (!channel.isEmpty()) {
+            sessionStore.revokeChannel(tid, uid, channel);
+        }
         Integer remaining = jdbc.queryForObject("SELECT COUNT(*) FROM tq_device_session WHERE tenant_id = ? AND user_id = ? AND revoked = FALSE", Integer.class, tid, target.get("user_id"));
         opLog.record(actor, "SECURITY_SESSION", "tianquan", "SESSION_REVOKE_SINGLE_DEVICE", "SUCCESS",
                 Map.of("sessionId", sessionId, "username", target.get("username"), "platform", target.get("platform"),
@@ -212,22 +237,18 @@ public class JdbcOAuthSecurityGateway implements OAuthSecurityGateway {
     @Override
     public List<Map<String, Object>> listSigningKeys(ActorContext actor) {
         actor.requireSuperAdmin();
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Map<String, Object> r : jdbc.queryForList("SELECT id, kid, algorithm, key_use, key_status, public_jwk, created_at, expires_at FROM tq_signing_key WHERE key_status <> 'REVOKED' ORDER BY id DESC")) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", r.get("id")); m.put("kid", r.get("kid")); m.put("algorithm", r.get("algorithm"));
-            m.put("use", r.get("key_use")); m.put("keyStatus", r.get("key_status"));
-            m.put("publicJwk", json.parseMap(r.get("public_jwk"))); m.put("createdAt", isoUtc(r.get("created_at"))); m.put("expiresAt", isoUtc(r.get("expires_at")));
-            out.add(m);
-        }
-        return out;
+        return jwtIssuer.listSigningKeyMetadata();
     }
 
     @Override
     public Map<String, Object> publicJwks() {
-        List<Map<String, Object>> keys = jdbc.queryForList("SELECT public_jwk FROM tq_signing_key WHERE key_status IN ('ACTIVE', 'VERIFY_ONLY') ORDER BY id DESC")
-                .stream().map(r -> json.parseMap(r.get("public_jwk"))).toList();
-        return Map.of("keys", keys);
+        return jwtIssuer.publicJwks();
+    }
+
+    @Override
+    public Map<String, Object> issueOAuth2Token(
+            String grantType, String clientId, String clientSecret, String scope, String audience) {
+        return oauth2ClientCredentials.issueToken(grantType, clientId, clientSecret, scope, audience);
     }
 
     @Override

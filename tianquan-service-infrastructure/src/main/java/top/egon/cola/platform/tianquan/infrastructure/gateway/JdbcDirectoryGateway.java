@@ -2,11 +2,14 @@ package top.egon.cola.platform.tianquan.infrastructure.gateway;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import top.egon.cola.platform.tianquan.auth.starter.InMemoryTianquanSessionStore;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanSessionStore;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.domain.directory.DirectoryPolicy;
 import top.egon.cola.platform.tianquan.domain.gateway.DirectoryGateway;
@@ -47,6 +50,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     private final TenantGatewayRouteGateway routeGateway;
     private final TenantBootstrapPublisher bootstrapPublisher;
     private final boolean reconcileRoutesOnStartup;
+    private final TianquanSessionStore sessionStore;
 
     public JdbcDirectoryGateway(
             JdbcTemplate jdbc,
@@ -55,7 +59,21 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
             OperationLogGateway opLog,
             TenantGatewayRouteGateway routeGateway,
             TenantBootstrapPublisher bootstrapPublisher,
-            @Value("${tianquan.gateway.reconcile-on-startup:true}") boolean reconcileRoutesOnStartup
+            boolean reconcileRoutesOnStartup
+    ) {
+        this(jdbc, json, rbac, opLog, routeGateway, bootstrapPublisher, reconcileRoutesOnStartup, new InMemoryTianquanSessionStore());
+    }
+
+    @Autowired
+    public JdbcDirectoryGateway(
+            JdbcTemplate jdbc,
+            TianquanJsonSupport json,
+            RbacGateway rbac,
+            OperationLogGateway opLog,
+            TenantGatewayRouteGateway routeGateway,
+            TenantBootstrapPublisher bootstrapPublisher,
+            @Value("${tianquan.gateway.reconcile-on-startup:true}") boolean reconcileRoutesOnStartup,
+            TianquanSessionStore sessionStore
     ) {
         this.jdbc = jdbc;
         this.json = json;
@@ -64,6 +82,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         this.routeGateway = routeGateway;
         this.bootstrapPublisher = bootstrapPublisher;
         this.reconcileRoutesOnStartup = reconcileRoutesOnStartup;
+        this.sessionStore = sessionStore;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -1272,10 +1291,14 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     @Override
     public Map<String, Object> updateUser(ActorContext actor, long id, Map<String, Object> body) {
         String realName = requireText(body, "realName", "真实姓名不能为空");
+        String effStatus = strOrDefault(body.get("status"), "ACTIVE");
         jdbc.update("UPDATE tq_user SET real_name = ?, avatar_url = ?, gender = ?, ethnicity = ?, email = ?, mobile = ?, identity_docs = ?, bank_cards = ?, status = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE",
                 realName, str(body.get("avatarUrl")), strOrDefault(body.get("gender"), "UNDISCLOSED"), str(body.get("ethnicity")),
                 str(body.get("email")), str(body.get("mobile")), json.toJson(body.get("identityDocs"), "[]"), json.toJson(body.get("bankCards"), "[]"),
-                strOrDefault(body.get("status"), "ACTIVE"), actor.userId(), id);
+                effStatus, actor.userId(), id);
+        if (!"ACTIVE".equalsIgnoreCase(effStatus)) {
+            revokeAllUserSessionsAcrossTenants(id);
+        }
         opLog.record(actor, "IAM_USER", "tianquan", "USER_UPDATE", "SUCCESS", Map.of("userId", id, "realName", realName));
         return Map.of("id", id, "realName", realName);
     }
@@ -1283,7 +1306,24 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     @Override
     public void updateUserStatus(ActorContext actor, long id, String status, String reason) {
         jdbc.update("UPDATE tq_user SET status = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE", status, actor.userId(), id);
+        if (!"ACTIVE".equalsIgnoreCase(status)) {
+            revokeAllUserSessionsAcrossTenants(id);
+        }
         opLog.record(actor, "IAM_USER", "tianquan", "USER_STATUS_CHANGE", "SUCCESS", Map.of("userId", id, "status", status, "reason", str(reason)));
+    }
+
+    private void revokeAllUserSessionsAcrossTenants(long userId) {
+        Set<Long> tenantIds = new LinkedHashSet<>();
+        for (Map<String, Object> r : jdbc.queryForList("SELECT DISTINCT tenant_id FROM tq_device_session WHERE user_id = ? AND revoked = FALSE", userId)) {
+            tenantIds.add(((Number) r.get("tenant_id")).longValue());
+        }
+        for (Map<String, Object> r : jdbc.queryForList("SELECT DISTINCT tenant_id FROM tq_staff WHERE user_id = ? AND deleted = FALSE", userId)) {
+            tenantIds.add(((Number) r.get("tenant_id")).longValue());
+        }
+        jdbc.update("UPDATE tq_device_session SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP WHERE user_id = ? AND revoked = FALSE", userId);
+        for (Long tid : tenantIds) {
+            sessionStore.revokeAllChannels(tid, userId);
+        }
     }
 
     @Override

@@ -2,6 +2,12 @@ package top.egon.cola.platform.tianquan.infrastructure.gateway;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanChannelNormalizer;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerificationException;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerifier;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanSessionRecordVO;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanSessionStore;
+import top.egon.cola.platform.tianquan.auth.starter.TianquanVerifiedJwtVO;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.domain.gateway.AuthGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.LoginLogGateway;
@@ -9,11 +15,11 @@ import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.TenantGatewayRouteGateway;
 import top.egon.cola.platform.tianquan.domain.rbac.DataScopePolicy;
 import top.egon.cola.platform.tianquan.domain.rbac.RolePolicy;
-import top.egon.cola.platform.tianquan.domain.security.JwksKeyGenerator;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
 import top.egon.cola.platform.tianquan.facade.MeDataScopeView;
 import top.egon.cola.platform.tianquan.facade.MePermissionsView;
 import top.egon.cola.platform.tianquan.infrastructure.json.TianquanJsonSupport;
+import top.egon.cola.platform.tianquan.infrastructure.security.TianquanJwtIssuerService;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -38,6 +44,9 @@ public class JdbcAuthGateway implements AuthGateway {
     private final TenantGatewayRouteGateway routeGateway;
     private final LoginLogGateway loginLog;
     private final JdbcPermissionEvaluator permissionEvaluator;
+    private final TianquanJwtIssuerService jwtIssuer;
+    private final TianquanJwtVerifier jwtVerifier;
+    private final TianquanSessionStore sessionStore;
 
     public JdbcAuthGateway(
             JdbcTemplate jdbc,
@@ -45,7 +54,10 @@ public class JdbcAuthGateway implements AuthGateway {
             OperationLogGateway opLog,
             TenantGatewayRouteGateway routeGateway,
             LoginLogGateway loginLog,
-            JdbcPermissionEvaluator permissionEvaluator
+            JdbcPermissionEvaluator permissionEvaluator,
+            TianquanJwtIssuerService jwtIssuer,
+            TianquanJwtVerifier jwtVerifier,
+            TianquanSessionStore sessionStore
     ) {
         this.jdbc = jdbc;
         this.json = json;
@@ -53,6 +65,9 @@ public class JdbcAuthGateway implements AuthGateway {
         this.routeGateway = routeGateway;
         this.loginLog = loginLog;
         this.permissionEvaluator = permissionEvaluator;
+        this.jwtIssuer = jwtIssuer;
+        this.jwtVerifier = jwtVerifier;
+        this.sessionStore = sessionStore;
     }
 
     @Override
@@ -107,7 +122,7 @@ public class JdbcAuthGateway implements AuthGateway {
                 "SELECT id, code, name FROM tq_tenant WHERE deleted = FALSE AND status = 'ACTIVE' AND code = ?", effTenantCode);
         if (tenants.isEmpty()) throw TianquanBizException.badRequest("租户不存在或已停用: " + effTenantCode);
         long tenantId = ((Number) tenants.getFirst().get("id")).longValue();
-        String effChannel = "APP".equalsIgnoreCase(channel) ? "APP" : "BROWSER";
+        String effChannel = TianquanChannelNormalizer.normalize(channel);
         String effPlatform = strOrDefault(platform, "Web Browser");
         String effIp = strOrDefault(ip, "127.0.0.1");
 
@@ -148,44 +163,220 @@ public class JdbcAuthGateway implements AuthGateway {
             throw TianquanBizException.forbidden("当前租户基础应用（天权）不在有效期内（尚未生效或已过期），请联系平台管理员");
         }
 
-        // Multi-device cap (max 5 concurrent devices/user per tenant; evict oldest if exceeded)
-        List<Map<String, Object>> activeSessions = jdbc.queryForList(
-                "SELECT id FROM tq_device_session WHERE tenant_id = ? AND user_id = ? AND revoked = FALSE ORDER BY login_at ASC, id ASC",
-                tenantId, userId);
-        if (activeSessions.size() >= JwksKeyGenerator.MAX_SESSIONS_PER_USER) {
-            int toEvict = activeSessions.size() - JwksKeyGenerator.MAX_SESSIONS_PER_USER + 1;
-            for (int i = 0; i < toEvict; i++) {
-                jdbc.update("UPDATE tq_device_session SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP WHERE id = ?", activeSessions.get(i).get("id"));
-            }
-        }
+        // Single active session per (tenant, user, channel): overwrite same channel ("顶号")
+        jdbc.update(
+                "UPDATE tq_device_session SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP "
+                        + "WHERE tenant_id = ? AND user_id = ? AND LOWER(channel) = ? AND revoked = FALSE",
+                tenantId, userId, effChannel
+        );
 
-        String sessionKey = "tq_" + UUID.randomUUID().toString().replace("-", "");
+        List<String> roleCodes = loadUserRoleCodes(tenantId, staffId, isSuper);
+        Instant loginNow = Instant.now();
+        TianquanJwtIssuerService.IssuedUserTokensVO issued = jwtIssuer.issueUserTokenPair(
+                tenantId, effTenantCode, userId, username.trim(), isSuper, staffId, orgId, roleCodes,
+                null, effChannel, null, null, null, null
+        );
+
+        TianquanSessionRecordVO sessionRecord = new TianquanSessionRecordVO(
+                issued.sessionId(),
+                issued.accessJti(),
+                null,
+                0L,
+                issued.refreshJti(),
+                null,
+                0L,
+                issued.accessExpiresAt().toString(),
+                issued.refreshExpiresAt().toString(),
+                loginNow.toString(),
+                effIp,
+                effPlatform,
+                effTenantCode,
+                username.trim(),
+                isSuper,
+                staffId,
+                orgId
+        );
+        sessionStore.saveSession(tenantId, userId, effChannel, sessionRecord, issued.refreshExpiresInSec());
+
         insertReturningId(jdbc,
                 "INSERT INTO tq_device_session (session_key, tenant_id, user_id, staff_id, username, channel, platform, client_id, client_name, ip_address, login_at, expires_at, revoked) "
                         + "VALUES (?, ?, ?, ?, ?, ?, ?, 'stellar-portal-public', '天权统一门户', ?, CURRENT_TIMESTAMP, ?, FALSE)",
-                sessionKey, tenantId, userId, staffId, username.trim(), effChannel,
+                issued.sessionId(), tenantId, userId, staffId, username.trim(), effChannel,
                 effPlatform, effIp,
-                Timestamp.from(Instant.now().plus(7, ChronoUnit.DAYS)));
+                Timestamp.from(issued.refreshExpiresAt()));
 
-        ActorContext actor = resolveByToken(sessionKey);
+        ActorContext actor = new ActorContext(tenantId, effTenantCode, isSuper, userId, staffId, orgId, username.trim());
         loginLog.record(tenantId, userId, staffId, orgId, username.trim(), effChannel, effPlatform,
                 "stellar-portal-web", "星垣统一门户 (Portal)", effIp, "SUCCESS", "账号密码登录成功");
         opLog.record(actor, "AUTH_LOGIN", "tianquan", "USER_LOGIN", "SUCCESS",
-                Map.of("sessionKey", sessionKey, "channel", effChannel, "platform", effPlatform));
+                Map.of("sessionId", issued.sessionId(), "channel", effChannel, "platform", effPlatform));
 
-        return Map.of(
-                "accessToken", sessionKey,
-                "tokenType", "Bearer",
-                "expiresIn", 604800,
-                "tenantCode", effTenantCode,
-                "me", loadMePermissions(actor)
-        );
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("accessToken", issued.accessToken());
+        result.put("refreshToken", issued.refreshToken());
+        result.put("tokenType", "Bearer");
+        result.put("expiresIn", issued.accessExpiresInSec());
+        result.put("refreshExpiresIn", issued.refreshExpiresInSec());
+        result.put("sessionId", issued.sessionId());
+        result.put("channel", effChannel);
+        result.put("tenantId", tenantId);
+        result.put("tenantCode", effTenantCode);
+        result.put("me", loadMePermissions(actor));
+        return result;
     }
 
     @Override
-    public void logout(String sessionKey) {
-        if (sessionKey == null || sessionKey.isBlank()) return;
-        jdbc.update("UPDATE tq_device_session SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP WHERE session_key = ?", sessionKey.trim());
+    public Map<String, Object> refresh(String refreshToken, String requestHost, String platform, String ip) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw TianquanBizException.unauthorized("缺少刷新令牌，请重新登录");
+        }
+        final TianquanVerifiedJwtVO verified;
+        try {
+            verified = jwtVerifier.verifyRefreshTokenSignatureOnly(refreshToken);
+        } catch (TianquanJwtVerificationException ex) {
+            throw TianquanBizException.unauthorized(ex.getMessage());
+        }
+
+        long tenantId = verified.tenantId();
+        long userId = verified.userId();
+        String channel = TianquanChannelNormalizer.normalize(verified.channel());
+
+        String normalizedHost = normalizeHost(requestHost);
+        if (!normalizedHost.isEmpty() && !isLocalHost(normalizedHost)) {
+            Map<String, Object> hostTenant = findTenantRowByHost(normalizedHost);
+            if (hostTenant == null || ((Number) hostTenant.get("id")).longValue() != tenantId) {
+                throw TianquanBizException.forbidden("刷新令牌租户与当前访问域名不匹配");
+            }
+            if (!"ACTIVE".equals(hostTenant.get("status"))) {
+                sessionStore.revokeAllChannels(tenantId, userId);
+                throw TianquanBizException.forbidden("当前域名对应的租户已停用");
+            }
+        }
+
+        List<Map<String, Object>> tenants = jdbc.queryForList(
+                "SELECT id, code, status FROM tq_tenant WHERE id = ? AND deleted = FALSE", tenantId);
+        if (tenants.isEmpty() || !"ACTIVE".equals(tenants.getFirst().get("status"))) {
+            sessionStore.revokeAllChannels(tenantId, userId);
+            throw TianquanBizException.unauthorized("当前租户不存在或已停用");
+        }
+        String tenantCode = str(tenants.getFirst().get("code"));
+
+        List<Map<String, Object>> users = jdbc.queryForList(
+                "SELECT id, username, status FROM tq_user WHERE id = ? AND deleted = FALSE", userId);
+        if (users.isEmpty() || !"ACTIVE".equals(users.getFirst().get("status"))) {
+            sessionStore.revokeAllChannels(tenantId, userId);
+            throw TianquanBizException.unauthorized("当前账号已停用或不存在，请重新登录");
+        }
+        String username = str(users.getFirst().get("username"));
+
+        List<Map<String, Object>> staffs = jdbc.queryForList(
+                "SELECT id, org_id FROM tq_staff WHERE deleted = FALSE AND status = 'ACTIVE' AND tenant_id = ? AND user_id = ? ORDER BY id LIMIT 1",
+                tenantId, userId);
+        Long staffId = staffs.isEmpty() ? null : ((Number) staffs.getFirst().get("id")).longValue();
+        Long orgId = staffs.isEmpty() ? null : toLong(staffs.getFirst().get("org_id"));
+        boolean isSuper = isSuperAdminUser(userId);
+        List<String> roleCodes = loadUserRoleCodes(tenantId, staffId, isSuper);
+
+        Instant now = Instant.now();
+        String candidateAtJti = "at_" + UUID.randomUUID().toString().replace("-", "");
+        String candidateRtJti = "rt_" + UUID.randomUUID().toString().replace("-", "");
+        Instant candidateAtExp = now.plus(jwtIssuer.userAccessTtl());
+        Instant candidateRtExp = now.plus(jwtIssuer.userRefreshTtl());
+        long rtTtlSec = Math.max(60L, jwtIssuer.userRefreshTtl().getSeconds());
+
+        TianquanSessionStore.RotateResultVO rotated = sessionStore.rotateSession(
+                tenantId,
+                userId,
+                channel,
+                verified.jti(),
+                candidateAtJti,
+                candidateRtJti,
+                candidateAtExp.toString(),
+                candidateRtExp.toString(),
+                now.getEpochSecond(),
+                rtTtlSec
+        );
+
+        if (rotated.status() == TianquanSessionStore.RotateStatus.NOT_FOUND
+                || rotated.status() == TianquanSessionStore.RotateStatus.REPLAY_REVOKED
+                || rotated.record() == null) {
+            throw TianquanBizException.unauthorized("登录会话已失效或在其他设备登录，请重新登录");
+        }
+
+        TianquanSessionRecordVO activeRec = rotated.record();
+        Instant effAtExp = activeRec.atExp() != null ? Instant.parse(activeRec.atExp()) : candidateAtExp;
+        Instant effRtExp = activeRec.rtExp() != null ? Instant.parse(activeRec.rtExp()) : candidateRtExp;
+        TianquanJwtIssuerService.IssuedUserTokensVO issued = jwtIssuer.issueUserTokenPair(
+                tenantId, tenantCode, userId, username, isSuper, staffId, orgId, roleCodes,
+                activeRec.sid(), channel, activeRec.atJti(), activeRec.rtJti(), effAtExp, effRtExp
+        );
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("accessToken", issued.accessToken());
+        result.put("refreshToken", issued.refreshToken());
+        result.put("tokenType", "Bearer");
+        result.put("expiresIn", issued.accessExpiresInSec());
+        result.put("refreshExpiresIn", issued.refreshExpiresInSec());
+        result.put("sessionId", issued.sessionId());
+        result.put("channel", channel);
+        result.put("tenantId", tenantId);
+        result.put("tenantCode", tenantCode);
+        return result;
+    }
+
+    @Override
+    public void logoutTokens(String accessToken, String refreshToken) {
+        boolean handledJwt = false;
+        for (String candidate : new String[]{accessToken, refreshToken}) {
+            if (candidate == null || candidate.isBlank()) {
+                continue;
+            }
+            String trimmed = candidate.trim();
+            if (trimmed.startsWith("tq_")) {
+                List<Map<String, Object>> rows = jdbc.queryForList(
+                        "SELECT tenant_id, user_id, channel FROM tq_device_session WHERE session_key = ? AND revoked = FALSE",
+                        trimmed);
+                jdbc.update("UPDATE tq_device_session SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP WHERE session_key = ?", trimmed);
+                for (Map<String, Object> r : rows) {
+                    sessionStore.revokeChannel(
+                            ((Number) r.get("tenant_id")).longValue(),
+                            ((Number) r.get("user_id")).longValue(),
+                            str(r.get("channel"))
+                    );
+                }
+                continue;
+            }
+            if (jwtVerifier.isTianquanJwt(trimmed)) {
+                TianquanVerifiedJwtVO parsed = tryVerifyAnyUserJwtForLogout(trimmed);
+                if (parsed != null && parsed.tenantId() != null && parsed.userId() != null) {
+                    String ch = TianquanChannelNormalizer.normalize(parsed.channel());
+                    sessionStore.revokeChannel(parsed.tenantId(), parsed.userId(), ch);
+                    jdbc.update(
+                            "UPDATE tq_device_session SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP "
+                                    + "WHERE tenant_id = ? AND user_id = ? AND LOWER(channel) = ? AND revoked = FALSE",
+                            parsed.tenantId(), parsed.userId(), ch
+                    );
+                    handledJwt = true;
+                    break;
+                }
+            }
+        }
+        if (!handledJwt && accessToken != null && !accessToken.isBlank() && !accessToken.trim().startsWith("tq_") && accessToken.indexOf('.') < 0) {
+            jdbc.update("UPDATE tq_device_session SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP WHERE session_key = ?", accessToken.trim());
+        }
+    }
+
+    private TianquanVerifiedJwtVO tryVerifyAnyUserJwtForLogout(String jwt) {
+        try {
+            return jwtVerifier.verifyAccessTokenSignatureOnly(jwt);
+        } catch (TianquanJwtVerificationException ignored) {
+            // Might be a refresh token or an expired access token paired with a valid refresh cookie
+        }
+        try {
+            return jwtVerifier.verifyRefreshTokenSignatureOnly(jwt);
+        } catch (TianquanJwtVerificationException ignored) {
+            return null;
+        }
     }
 
     @Override
@@ -193,13 +384,40 @@ public class JdbcAuthGateway implements AuthGateway {
         if (bearerToken == null || bearerToken.isBlank()) {
             return null;
         }
+        String trimmed = bearerToken.trim();
+        if (jwtVerifier.isTianquanJwt(trimmed)) {
+            try {
+                TianquanVerifiedJwtVO verified = jwtVerifier.verifyAccessToken(trimmed);
+                if (verified.kind() == TianquanVerifiedJwtVO.TokenKind.USER_ACCESS) {
+                    return new ActorContext(
+                            verified.tenantId(),
+                            verified.tenantCode(),
+                            verified.superAdmin(),
+                            verified.userId(),
+                            verified.staffId(),
+                            verified.orgId(),
+                            verified.username()
+                    );
+                }
+                if (verified.kind() == TianquanVerifiedJwtVO.TokenKind.SERVICE_ACCESS) {
+                    long tid = verified.tenantId() != null ? verified.tenantId() : 0L;
+                    String tcode = (verified.tenantCode() != null && !verified.tenantCode().isBlank())
+                            ? verified.tenantCode()
+                            : "control";
+                    return new ActorContext(tid, tcode, true, null, null, null, "service:" + verified.clientId());
+                }
+                return null;
+            } catch (TianquanJwtVerificationException ex) {
+                return null;
+            }
+        }
         List<Map<String, Object>> sessions = jdbc.queryForList(
                 "SELECT s.tenant_id, t.code AS tenant_code, s.user_id, s.staff_id, s.username, st.org_id "
                         + "FROM tq_device_session s "
                         + "JOIN tq_tenant t ON t.id = s.tenant_id "
                         + "LEFT JOIN tq_staff st ON st.id = s.staff_id "
                         + "WHERE s.session_key = ? AND s.revoked = FALSE",
-                bearerToken.trim());
+                trimmed);
         if (sessions.isEmpty()) return null;
         Map<String, Object> s = sessions.getFirst();
         long userId = ((Number) s.get("user_id")).longValue();
@@ -209,6 +427,26 @@ public class JdbcAuthGateway implements AuthGateway {
         boolean isSuper = isSuperAdminUser(userId);
 
         return new ActorContext(tenantId, tenantCode, isSuper, userId, toLong(s.get("staff_id")), toLong(s.get("org_id")), str(s.get("username")));
+    }
+
+    private List<String> loadUserRoleCodes(long tenantId, Long staffId, boolean isSuper) {
+        Set<String> codes = new LinkedHashSet<>();
+        if (isSuper) {
+            codes.add("SYSTEM_SUPER_ADMIN");
+        }
+        if (staffId != null) {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT r.code FROM tq_staff_role sr JOIN tq_role r ON r.id = sr.role_id "
+                            + "WHERE sr.staff_id = ? AND r.deleted = FALSE AND r.status = 'ACTIVE' AND (r.tenant_id = 0 OR r.tenant_id = ?)",
+                    staffId, tenantId);
+            for (Map<String, Object> r : rows) {
+                String c = str(r.get("code"));
+                if (!c.isEmpty()) {
+                    codes.add(c);
+                }
+            }
+        }
+        return new ArrayList<>(codes);
     }
 
     @Override

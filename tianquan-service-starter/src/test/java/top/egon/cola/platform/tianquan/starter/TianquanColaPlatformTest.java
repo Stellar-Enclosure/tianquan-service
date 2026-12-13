@@ -30,6 +30,9 @@ class TianquanColaPlatformTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private top.egon.cola.platform.tianquan.auth.starter.TianquanJwtVerifier jwtVerifier;
+
     private final ObjectMapper mapper = new ObjectMapper();
 
     private String loginAndGetToken(String tenantCode, String username, String password, String channel, String platform) throws Exception {
@@ -312,15 +315,15 @@ class TianquanColaPlatformTest {
                 .andExpect(jsonPath("$.data.records.length()").value(5))
                 .andExpect(jsonPath("$.data.page.hasNext").value(true));
 
-        // 3. /oauth/clients/page (7 seeded clients) & /oauth/resource-servers/page (6 seeded servers)
+        // 3. /oauth/clients/page (13 seeded clients: 7 web + 6 M2M) & /oauth/resource-servers/page (6 seeded servers)
         mockMvc.perform(get("/api/v1/tianquan/oauth/clients/page")
                         .param("pageNo", "1")
                         .param("pageSize", "4")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records.length()").value(4))
-                .andExpect(jsonPath("$.data.page.total").value(7))
-                .andExpect(jsonPath("$.data.page.pages").value(2));
+                .andExpect(jsonPath("$.data.page.total").value(13))
+                .andExpect(jsonPath("$.data.page.pages").value(4));
 
         mockMvc.perform(get("/api/v1/tianquan/oauth/resource-servers/page")
                         .param("pageNo", "1")
@@ -1005,5 +1008,154 @@ class TianquanColaPlatformTest {
                 .andExpect(jsonPath("$.data.depts").isArray())
                 .andExpect(jsonPath("$.data.roles").isArray())
                 .andExpect(jsonPath("$.data.users").isArray());
+    }
+
+    @Test
+    void shouldIssueDualJwtRotateRefreshEnforceSameChannelKickLogoutAndIssueOAuth2ClientCredentialsJwt() throws Exception {
+        // 1. Browser login -> Access JWT in body (refreshToken stripped), Refresh JWT in HttpOnly tq_rt Cookie
+        MvcResult login1 = mockMvc.perform(post("/api/v1/tianquan/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "tenantCode", "control",
+                                "username", "stellar-tester",
+                                "password", "Stellar@2026",
+                                "channel", "BROWSER",
+                                "platform", "Dual JWT Browser Tab 1"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
+                .andExpect(jsonPath("$.data.expiresIn").value(900))
+                .andExpect(jsonPath("$.data.channel").value("web"))
+                .andReturn();
+
+        String setCookie1 = login1.getResponse().getHeader(HttpHeaders.SET_COOKIE);
+        assertThat(setCookie1).contains("tq_rt=").contains("HttpOnly").contains("SameSite=Strict");
+        jakarta.servlet.http.Cookie rtCookie1 = login1.getResponse().getCookie("tq_rt");
+        assertThat(rtCookie1).isNotNull();
+        assertThat(rtCookie1.getValue().split("\\.")).hasSize(3);
+
+        Map<String, Object> login1Root = mapper.readValue(login1.getResponse().getContentAsString(), new TypeReference<>() {});
+        @SuppressWarnings("unchecked")
+        Map<String, Object> login1Data = (Map<String, Object>) login1Root.get("data");
+        String at1 = String.valueOf(login1Data.get("accessToken"));
+        assertThat(at1.split("\\.")).hasSize(3);
+
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + at1))
+                .andExpect(status().isOk());
+
+        // 2. Refresh via tq_rt Cookie requires X-Tianquan-Requested-By CSRF header
+        mockMvc.perform(post("/api/v1/tianquan/auth/refresh")
+                        .cookie(rtCookie1))
+                .andExpect(status().isForbidden());
+
+        MvcResult refreshRes = mockMvc.perform(post("/api/v1/tianquan/auth/refresh")
+                        .cookie(rtCookie1)
+                        .header("X-Tianquan-Requested-By", "stellar-web"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.data.refreshToken").doesNotExist())
+                .andReturn();
+
+        jakarta.servlet.http.Cookie rtCookie2 = refreshRes.getResponse().getCookie("tq_rt");
+        assertThat(rtCookie2).isNotNull();
+        assertThat(rtCookie2.getValue()).isNotEqualTo(rtCookie1.getValue());
+        Map<String, Object> refreshRoot = mapper.readValue(refreshRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        @SuppressWarnings("unchecked")
+        Map<String, Object> refreshData = (Map<String, Object>) refreshRoot.get("data");
+        String at2 = String.valueOf(refreshData.get("accessToken"));
+        assertThat(at2).isNotEqualTo(at1);
+
+        // Both rotated at2 and in-flight grace at1 work immediately after rotation
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + at2))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + at1))
+                .andExpect(status().isOk());
+
+        // 3. Multi-channel coexistence (APP) + Same-channel overwrite ("顶号" on web)
+        String appToken = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "APP", "iOS App Coexist");
+        String at3 = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "Dual JWT Browser Tab 2");
+
+        // Old web tokens at1/at2 are immediately kicked (401), while at3 and appToken work
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + at2))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + at3))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + appToken))
+                .andExpect(status().isOk());
+
+        // 4. Logout web channel -> at3 immediately 401, cookie cleared, APP channel unaffected
+        MvcResult logoutRes = mockMvc.perform(post("/api/v1/tianquan/auth/logout")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + at3))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(logoutRes.getResponse().getHeader(HttpHeaders.SET_COOKIE)).contains("Max-Age=0");
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + at3))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + appToken))
+                .andExpect(status().isOk());
+
+        // 5. Public JWKS & OAuth2 client_credentials service JWT
+        MvcResult jwksRes = mockMvc.perform(get("/oauth2/jwks"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.keys[0].kty").value("RSA"))
+                .andExpect(jsonPath("$.keys[0].n").isNotEmpty())
+                .andExpect(jsonPath("$.keys[0].e").isNotEmpty())
+                .andReturn();
+        assertThat(jwksRes.getResponse().getContentAsString()).doesNotContain("stellar-rs256-202612");
+
+        // Rotate M2M secret for yuheng-admin-m2m (id=12) using still-active appToken (superAdmin)
+        MvcResult secretRes = mockMvc.perform(post("/api/v1/tianquan/oauth/clients/12/rotate-secret")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + appToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"M2M client_credentials integration test\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.oauthClientId").value(12))
+                .andExpect(jsonPath("$.data.newSecretOnce").isNotEmpty())
+                .andReturn();
+        Map<String, Object> secretRoot = mapper.readValue(secretRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        @SuppressWarnings("unchecked")
+        Map<String, Object> secretData = (Map<String, Object>) secretRoot.get("data");
+        String clientSecret = String.valueOf(secretData.get("newSecretOnce"));
+
+        String basicGood = java.util.Base64.getEncoder().encodeToString(
+                ("yuheng-admin-m2m:" + clientSecret).getBytes(StandardCharsets.UTF_8));
+        MvcResult oauthRes = mockMvc.perform(post("/oauth2/token")
+                        .header(HttpHeaders.AUTHORIZATION, "Basic " + basicGood)
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("grant_type", "client_credentials")
+                        .param("scope", "iam:read gateway:read")
+                        .param("audience", "yuheng"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token_type").value("Bearer"))
+                .andExpect(jsonPath("$.expires_in").value(1800))
+                .andExpect(jsonPath("$.access_token").isNotEmpty())
+                .andReturn();
+
+        Map<String, Object> oauthBody = mapper.readValue(oauthRes.getResponse().getContentAsString(), new TypeReference<>() {});
+        String m2mJwt = String.valueOf(oauthBody.get("access_token"));
+        var verifiedM2m = jwtVerifier.verifyAccessToken(m2mJwt);
+        assertThat(verifiedM2m.kind()).isEqualTo(top.egon.cola.platform.tianquan.auth.starter.TianquanVerifiedJwtVO.TokenKind.SERVICE_ACCESS);
+        assertThat(verifiedM2m.clientId()).isEqualTo("yuheng-admin-m2m");
+        assertThat(verifiedM2m.audience()).contains("yuheng");
+        assertThat(verifiedM2m.scopes()).containsExactlyInAnyOrder("iam:read", "gateway:read");
+
+        // Wrong client_secret returns 401 invalid_client with WWW-Authenticate
+        String basicBad = java.util.Base64.getEncoder().encodeToString(
+                "yuheng-admin-m2m:wrong-secret".getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(post("/oauth2/token")
+                        .header(HttpHeaders.AUTHORIZATION, "Basic " + basicBad)
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("grant_type", "client_credentials"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("invalid_client"));
     }
 }
