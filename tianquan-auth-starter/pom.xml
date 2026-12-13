@@ -17,6 +17,7 @@
     <packaging>jar</packaging>
     <name>tianquan-auth-starter</name>
     <description>Unified Tianquan OAuth2/JWT verification, Redis Hash channel session store, and client_credentials SDK starter.</description>
+    <url>https://gitlab.svc.internal.egon.top/stellar-enclosure/ziwei/tianquan-service</url>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
