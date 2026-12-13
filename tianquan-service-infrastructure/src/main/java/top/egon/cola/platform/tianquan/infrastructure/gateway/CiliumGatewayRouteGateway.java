@@ -50,6 +50,7 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
     private final String sectionName;
     private final String baseDomain;
     private final String tianshuUpstreamHost;
+    private final String yaoguangUpstreamHost;
     private final ObjectMapper objectMapper;
     private volatile HttpClient k8sClient;
 
@@ -60,6 +61,7 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
             @Value("${tianquan.gateway.section-name:tenant-entry-https}") String sectionName,
             @Value("${tianquan.gateway.base-domain:stellar.k8s.internal.egon.top}") String baseDomain,
             @Value("${tianquan.gateway.tianshu-upstream-host:tianshu.test.stellar.k8s.internal.egon.top}") String tianshuUpstreamHost,
+            @Value("${tianquan.gateway.yaoguang-upstream-host:yaoguang.test.stellar.k8s.internal.egon.top}") String yaoguangUpstreamHost,
             ObjectMapper objectMapper) {
         this.enabled = enabled;
         this.namespace = namespace == null || namespace.isBlank() ? "ziwei-test" : namespace.trim();
@@ -69,6 +71,9 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
         this.tianshuUpstreamHost = tianshuUpstreamHost == null || tianshuUpstreamHost.isBlank()
                 ? "tianshu.test." + this.baseDomain
                 : tianshuUpstreamHost.trim().toLowerCase(Locale.ROOT);
+        this.yaoguangUpstreamHost = yaoguangUpstreamHost == null || yaoguangUpstreamHost.isBlank()
+                ? "yaoguang.test." + this.baseDomain
+                : yaoguangUpstreamHost.trim().toLowerCase(Locale.ROOT);
         this.objectMapper = objectMapper;
     }
 
@@ -308,7 +313,7 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
             ));
             case "yaoguang" -> routeEnvelope(tenantCode + "-yaoguang", tenantCode, domain, List.of(
                     redirectRule("/yaoguang", "/yaoguang/"),
-                    prefixRewriteRule("/yaoguang/api", "/api", "yaoguang-public", 80),
+                    prefixRewriteRule("/yaoguang/api", "/api", "yaoguang-public", 80, yaoguangUpstreamHost),
                     prefixRewriteRule("/yaoguang", "/", "yaoguang-web-path", 8080)
             ));
             case "tianji" -> routeEnvelope(tenantCode + "-tianji", tenantCode, domain, List.of(
