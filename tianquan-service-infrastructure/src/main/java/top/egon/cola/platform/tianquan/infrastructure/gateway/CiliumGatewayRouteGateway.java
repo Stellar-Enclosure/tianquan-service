@@ -51,6 +51,8 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
     private final String baseDomain;
     private final String tianshuUpstreamHost;
     private final String yaoguangUpstreamHost;
+    private final String yuhengUpstreamHost;
+    private final String tianjiUpstreamHost;
     private final ObjectMapper objectMapper;
     private volatile HttpClient k8sClient;
 
@@ -62,6 +64,8 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
             @Value("${tianquan.gateway.base-domain:stellar.k8s.internal.egon.top}") String baseDomain,
             @Value("${tianquan.gateway.tianshu-upstream-host:tianshu.test.stellar.k8s.internal.egon.top}") String tianshuUpstreamHost,
             @Value("${tianquan.gateway.yaoguang-upstream-host:yaoguang.test.stellar.k8s.internal.egon.top}") String yaoguangUpstreamHost,
+            @Value("${tianquan.gateway.yuheng-upstream-host:yuheng.test.stellar.k8s.internal.egon.top}") String yuhengUpstreamHost,
+            @Value("${tianquan.gateway.tianji-upstream-host:tianji.test.stellar.k8s.internal.egon.top}") String tianjiUpstreamHost,
             ObjectMapper objectMapper) {
         this.enabled = enabled;
         this.namespace = namespace == null || namespace.isBlank() ? "ziwei-test" : namespace.trim();
@@ -74,6 +78,12 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
         this.yaoguangUpstreamHost = yaoguangUpstreamHost == null || yaoguangUpstreamHost.isBlank()
                 ? "yaoguang.test." + this.baseDomain
                 : yaoguangUpstreamHost.trim().toLowerCase(Locale.ROOT);
+        this.yuhengUpstreamHost = yuhengUpstreamHost == null || yuhengUpstreamHost.isBlank()
+                ? "yuheng.test." + this.baseDomain
+                : yuhengUpstreamHost.trim().toLowerCase(Locale.ROOT);
+        this.tianjiUpstreamHost = tianjiUpstreamHost == null || tianjiUpstreamHost.isBlank()
+                ? "tianji.test." + this.baseDomain
+                : tianjiUpstreamHost.trim().toLowerCase(Locale.ROOT);
         this.objectMapper = objectMapper;
     }
 
@@ -299,7 +309,7 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
         ));
     }
 
-    private Map<String, Object> buildAppRoute(String tenantCode, String appCode, String domain) {
+    Map<String, Object> buildAppRoute(String tenantCode, String appCode, String domain) {
         return switch (appCode) {
             case "tianshu" -> routeEnvelope(tenantCode + "-tianshu", tenantCode, domain, List.of(
                     redirectRule("/tianshu", "/tianshu/"),
@@ -308,7 +318,7 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
             ));
             case "yuheng" -> routeEnvelope(tenantCode + "-yuheng", tenantCode, domain, List.of(
                     redirectRule("/yuheng", "/yuheng/"),
-                    prefixRewriteRule("/yuheng/api", "/api", "yuheng-admin", 8080),
+                    prefixRewriteRule("/yuheng/api", "/api", "yuheng-admin", 8080, yuhengUpstreamHost),
                     prefixRewriteRule("/yuheng", "/", "yuheng-web-path", 8080)
             ));
             case "yaoguang" -> routeEnvelope(tenantCode + "-yaoguang", tenantCode, domain, List.of(
@@ -318,8 +328,16 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
             ));
             case "tianji" -> routeEnvelope(tenantCode + "-tianji", tenantCode, domain, List.of(
                     redirectRule("/tianji", "/tianji/"),
-                    prefixRewriteRule("/tianji/api/v1/process", "/api/v1/process", "tianji-process-api", 8080),
-                    prefixRewriteRule("/tianji/api", "/api", "tianji-agent-api", 8080),
+                    prefixRewriteRule("/tianji/api/tianji/v1/agent-runs", "/api/tianji/v1/agent-runs", "tianji-agent-api", 8080, tianjiUpstreamHost),
+                    prefixRewriteRule("/tianji/api/tianji/v1/agent-sessions", "/api/tianji/v1/agent-sessions", "tianji-agent-api", 8080, tianjiUpstreamHost),
+                    prefixRewriteRule("/tianji/api/tianji/v1/memories", "/api/tianji/v1/memories", "tianji-agent-api", 8080, tianjiUpstreamHost),
+                    prefixRewriteRule("/tianji/api/tianji/v1/agent-process-dispatches", "/api/tianji/v1/agent-process-dispatches", "tianji-agent-api", 8080, tianjiUpstreamHost),
+                    prefixRewriteRule("/tianji/api/tianji/v1/agent-checkpoints", "/api/tianji/v1/agent-checkpoints", "tianji-agent-api", 8080, tianjiUpstreamHost),
+                    prefixRewriteRule("/tianji/api/tianji/v2/agent-definitions", "/api/tianji/v2/agent-definitions", "tianji-agent-api", 8080, tianjiUpstreamHost),
+                    prefixRewriteRule("/tianji/api/tianji/v2/agent-process-dispatches", "/api/tianji/v2/agent-process-dispatches", "tianji-agent-api", 8080, tianjiUpstreamHost),
+                    prefixRewriteRule("/tianji/api/tianji", "/api/tianji", "tianji-process-api", 8080, tianjiUpstreamHost),
+                    prefixRewriteRule("/tianji/api/v1/process", "/api/v1/process", "tianji-process-api", 8080, tianjiUpstreamHost),
+                    prefixRewriteRule("/tianji/api", "/api", "tianji-agent-api", 8080, tianjiUpstreamHost),
                     prefixRewriteRule("/tianji", "/", "tianji-web-path", 8080)
             ));
             case "tianxuan" -> routeEnvelope(tenantCode + "-tianxuan", tenantCode, domain, List.of(
