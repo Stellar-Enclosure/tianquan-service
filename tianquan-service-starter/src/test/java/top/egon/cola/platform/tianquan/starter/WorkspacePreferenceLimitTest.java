@@ -8,6 +8,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -26,6 +27,9 @@ class WorkspacePreferenceLimitTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -51,43 +55,50 @@ class WorkspacePreferenceLimitTest {
     @Test
     void shouldCapFavoritesAndRecentsAt12AndEvictOldestOn13th() throws Exception {
         String token = loginAsTenant1Admin();
+        jdbc.update("DELETE FROM tq_user_page_star WHERE tenant_id = (SELECT id FROM tq_tenant WHERE code = 'test1')");
+        jdbc.update("DELETE FROM tq_user_page_recent WHERE tenant_id = (SELECT id FROM tq_tenant WHERE code = 'test1')");
 
-        for (int i = 1; i <= 13; i++) {
-            mockMvc.perform(post("/api/v1/tianquan/me/favorites")
-                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(mapper.writeValueAsString(Map.of(
-                                    "pageUrl", "/xingyuan/tianquan/iam/fav-" + i,
-                                    "appCode", "tianquan",
-                                    "pageCode", "tianquan.page.fav" + i,
-                                    "pageTitle", "收藏页-" + i,
-                                    "groupLabel", "组织与用户"
-                            ))))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.length()").value(Math.min(i, 12)));
+        try {
+            for (int i = 1; i <= 13; i++) {
+                mockMvc.perform(post("/api/v1/tianquan/me/favorites")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(mapper.writeValueAsString(Map.of(
+                                        "pageUrl", "/xingyuan/tianquan/iam/fav-" + i,
+                                        "appCode", "tianquan",
+                                        "pageCode", "tianquan.page.fav" + i,
+                                        "pageTitle", "收藏页-" + i,
+                                        "groupLabel", "组织与用户"
+                                ))))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.length()").value(Math.min(i, 12)));
 
-            mockMvc.perform(post("/api/v1/tianquan/me/recents")
-                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(mapper.writeValueAsString(Map.of(
-                                    "pageUrl", "/xingyuan/tianquan/iam/rec-" + i,
-                                    "appCode", "tianquan",
-                                    "pageCode", "tianquan.page.rec" + i,
-                                    "pageTitle", "最近页-" + i,
-                                    "groupLabel", "组织与用户"
-                            ))))
+                mockMvc.perform(post("/api/v1/tianquan/me/recents")
+                                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(mapper.writeValueAsString(Map.of(
+                                        "pageUrl", "/xingyuan/tianquan/iam/rec-" + i,
+                                        "appCode", "tianquan",
+                                        "pageCode", "tianquan.page.rec" + i,
+                                        "pageTitle", "最近页-" + i,
+                                        "groupLabel", "组织与用户"
+                                ))))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.length()").value(Math.min(i, 12)));
+            }
+
+            mockMvc.perform(get("/api/v1/tianquan/me/workspace")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.length()").value(Math.min(i, 12)));
+                    .andExpect(jsonPath("$.data.favorites.length()").value(12))
+                    .andExpect(jsonPath("$.data.favorites[0].pageUrl").value("/xingyuan/tianquan/iam/fav-2"))
+                    .andExpect(jsonPath("$.data.favorites[11].pageUrl").value("/xingyuan/tianquan/iam/fav-13"))
+                    .andExpect(jsonPath("$.data.recents.length()").value(12))
+                    .andExpect(jsonPath("$.data.recents[0].pageUrl").value("/xingyuan/tianquan/iam/rec-13"))
+                    .andExpect(jsonPath("$.data.recents[11].pageUrl").value("/xingyuan/tianquan/iam/rec-2"));
+        } finally {
+            jdbc.update("DELETE FROM tq_user_page_star WHERE tenant_id = (SELECT id FROM tq_tenant WHERE code = 'test1')");
+            jdbc.update("DELETE FROM tq_user_page_recent WHERE tenant_id = (SELECT id FROM tq_tenant WHERE code = 'test1')");
         }
-
-        mockMvc.perform(get("/api/v1/tianquan/me/workspace")
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.favorites.length()").value(12))
-                .andExpect(jsonPath("$.data.favorites[0].pageUrl").value("/xingyuan/tianquan/iam/fav-2"))
-                .andExpect(jsonPath("$.data.favorites[11].pageUrl").value("/xingyuan/tianquan/iam/fav-13"))
-                .andExpect(jsonPath("$.data.recents.length()").value(12))
-                .andExpect(jsonPath("$.data.recents[0].pageUrl").value("/xingyuan/tianquan/iam/rec-13"))
-                .andExpect(jsonPath("$.data.recents[11].pageUrl").value("/xingyuan/tianquan/iam/rec-2"));
     }
 }
