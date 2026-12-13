@@ -32,11 +32,11 @@ public class JdbcTianshuCatalogGateway implements TianshuCatalogGateway {
     private static final Set<String> RETIRED_APPS = Set.of("tianquan-jianshen", "tianquan-shoubing", "tenant-ingress");
     private static final Map<String, String> FRIENDLY_NAMES = Map.of(
             "tianquan", "天权 · 身份与权限治理",
-            "tianshu",  "天枢 · 配置与注册中心",
+            "tianshu",  "天枢 · 元数据与智能体配置",
             "yuheng",   "玉衡 · API 网关",
             "yaoguang", "瑶光 · 知识库与 Wiki",
             "tianji",   "天机 · 流程编排",
-            "tianxuan", "天璇 · 动态线程池治理"
+            "tianxuan", "天璇 · 云原生运维与运行治理"
     );
 
     private final JdbcTemplate jdbc;
