@@ -7,9 +7,11 @@ import top.egon.cola.platform.tianquan.domain.gateway.AuthGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.LoginLogGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.TenantGatewayRouteGateway;
+import top.egon.cola.platform.tianquan.domain.rbac.DataScopePolicy;
 import top.egon.cola.platform.tianquan.domain.rbac.RolePolicy;
 import top.egon.cola.platform.tianquan.domain.security.JwksKeyGenerator;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
+import top.egon.cola.platform.tianquan.facade.MeDataScopeView;
 import top.egon.cola.platform.tianquan.facade.MePermissionsView;
 import top.egon.cola.platform.tianquan.infrastructure.json.TianquanJsonSupport;
 
@@ -291,6 +293,345 @@ public class JdbcAuthGateway implements AuthGateway {
         return new MePermissionsView(actor.tenantId(), actor.tenantCode(), actor.superAdmin(),
                 actor.userId(), actor.staffId(), actor.username(), realName, lastLoginAt, subscribedApps, subscribedAppCatalog,
                 roleCodes, roleNames, pageCodes, actionCodes, menus);
+    }
+
+    @Override
+    public MeDataScopeView loadMeDataScope(ActorContext actor, String appCode) {
+        long tid = actor.tenantId();
+        List<String> subscribedApps = loadEffectiveSubscribedApps(tid);
+        Set<String> effectiveAppSet = new LinkedHashSet<>(subscribedApps);
+        String targetApp = appCode == null ? "" : appCode.trim().toLowerCase(java.util.Locale.ROOT);
+
+        String realName = actor.username();
+        if (actor.userId() != null) {
+            List<Map<String, Object>> u = jdbc.queryForList("SELECT display_name, real_name FROM tq_user WHERE id = ?", actor.userId());
+            if (!u.isEmpty()) {
+                String dn = str(u.getFirst().get("display_name"));
+                realName = dn.isEmpty() ? str(u.getFirst().get("real_name")) : dn;
+            }
+        }
+
+        Long orgId = null;
+        Long deptId = null;
+        Set<Long> extraDeptIds = new LinkedHashSet<>();
+        List<Map<String, Object>> staffRows = actor.staffId() != null
+                ? jdbc.queryForList("SELECT id, org_id, dept_id, extra_dept_ids FROM tq_staff WHERE id = ? AND deleted = FALSE", actor.staffId())
+                : (actor.userId() != null
+                ? jdbc.queryForList("SELECT id, org_id, dept_id, extra_dept_ids FROM tq_staff WHERE tenant_id = ? AND user_id = ? AND deleted = FALSE ORDER BY id LIMIT 1", tid, actor.userId())
+                : List.of());
+        if (!staffRows.isEmpty()) {
+            Map<String, Object> sr = staffRows.getFirst();
+            if (sr.get("org_id") instanceof Number n) orgId = n.longValue();
+            if (sr.get("dept_id") instanceof Number n) deptId = n.longValue();
+            for (Long ed : json.parseLongList(sr.get("extra_dept_ids"))) {
+                if (ed != null && ed > 0) extraDeptIds.add(ed);
+            }
+        }
+
+        // Load tenant org & dept trees for hierarchy expansion
+        Map<Long, Long> orgParent = new HashMap<>();
+        Map<Long, List<Long>> orgChildren = new HashMap<>();
+        Map<Long, List<Long>> orgsByRegion = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT id, parent_id, region_id FROM tq_org WHERE tenant_id = ? AND deleted = FALSE", tid)) {
+            long oid = ((Number) r.get("id")).longValue();
+            if (r.get("parent_id") instanceof Number pn) {
+                long pid = pn.longValue();
+                orgParent.put(oid, pid);
+                orgChildren.computeIfAbsent(pid, k -> new ArrayList<>()).add(oid);
+            }
+            if (r.get("region_id") instanceof Number rn) {
+                orgsByRegion.computeIfAbsent(rn.longValue(), k -> new ArrayList<>()).add(oid);
+            }
+        }
+        Map<Long, Long> deptParent = new HashMap<>();
+        Map<Long, List<Long>> deptChildren = new HashMap<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT id, parent_id FROM tq_dept WHERE tenant_id = ? AND deleted = FALSE", tid)) {
+            long did = ((Number) r.get("id")).longValue();
+            if (r.get("parent_id") instanceof Number pn) {
+                long pid = pn.longValue();
+                deptParent.put(did, pid);
+                deptChildren.computeIfAbsent(pid, k -> new ArrayList<>()).add(did);
+            }
+        }
+
+        List<Long> ancestorOrgIds = collectAncestors(orgId, orgParent);
+        Set<Long> ancestorDeptSet = new LinkedHashSet<>(collectAncestors(deptId, deptParent));
+        for (Long ed : extraDeptIds) {
+            ancestorDeptSet.addAll(collectAncestors(ed, deptParent));
+        }
+
+        Set<Long> effectiveRoleIds = permissionEvaluator.collectEffectiveRoleIds(actor);
+        List<String> roleCodes = new ArrayList<>();
+        if (actor.staffId() != null) {
+            for (Map<String, Object> r : jdbc.queryForList(
+                    "SELECT r.code FROM tq_staff_role sr JOIN tq_role r ON r.id = sr.role_id WHERE sr.staff_id = ? AND r.deleted = FALSE AND r.status = 'ACTIVE'",
+                    actor.staffId())) {
+                roleCodes.add(str(r.get("code")));
+            }
+        }
+        if (roleCodes.isEmpty() && !effectiveRoleIds.isEmpty()) {
+            roleCodes.add(JdbcPermissionEvaluator.BASE_USER_ROLE_CODE);
+        }
+
+        // Load menu & action grants across effective roles
+        Map<Long, List<Map<String, Object>>> menuGrantsByMenuId = new HashMap<>();
+        Map<Long, List<Map<String, Object>>> actionGrantsByActionId = new HashMap<>();
+        for (Long rid : effectiveRoleIds) {
+            for (Map<String, Object> mg : jdbc.queryForList("SELECT menu_id, data_scope, scope_targets FROM tq_role_menu_grant WHERE role_id = ?", rid)) {
+                menuGrantsByMenuId.computeIfAbsent(((Number) mg.get("menu_id")).longValue(), k -> new ArrayList<>()).add(mg);
+            }
+            for (Map<String, Object> ag : jdbc.queryForList("SELECT action_id, data_scope, scope_targets FROM tq_role_action_grant WHERE role_id = ?", rid)) {
+                actionGrantsByActionId.computeIfAbsent(((Number) ag.get("action_id")).longValue(), k -> new ArrayList<>()).add(ag);
+            }
+        }
+
+        List<String> pageCodes = new ArrayList<>();
+        Map<String, MeDataScopeView.CompiledScope> menuScopes = new LinkedHashMap<>();
+        Map<Long, MeDataScopeView.CompiledScope> menuScopesById = new HashMap<>();
+        for (Map<String, Object> m : jdbc.queryForList(
+                "SELECT id, app_code, code, super_only FROM tq_resource_menu WHERE deleted = FALSE ORDER BY sort_order, id")) {
+            String mApp = str(m.get("app_code"));
+            if (!targetApp.isEmpty() && !targetApp.equals(mApp)) continue;
+            if (!actor.superAdmin() && !effectiveAppSet.contains(mApp)) continue;
+            long mid = ((Number) m.get("id")).longValue();
+            String code = str(m.get("code"));
+            if (actor.superAdmin()) {
+                pageCodes.add(code);
+                var allScope = new MeDataScopeView.CompiledScope("ALL", true, false, List.of(), List.of());
+                menuScopes.put(code, allScope);
+                menuScopesById.put(mid, allScope);
+                continue;
+            }
+            if (Boolean.TRUE.equals(m.get("super_only"))) continue;
+            List<Map<String, Object>> grants = menuGrantsByMenuId.get(mid);
+            if (grants == null || grants.isEmpty()) continue;
+            pageCodes.add(code);
+            MeDataScopeView.CompiledScope compiled = compileGrants(grants, null, orgId, deptId, extraDeptIds, orgChildren, deptChildren, orgsByRegion);
+            menuScopes.put(code, compiled);
+            menuScopesById.put(mid, compiled);
+        }
+
+        List<String> actionCodes = new ArrayList<>();
+        Map<String, MeDataScopeView.CompiledScope> actionScopes = new LinkedHashMap<>();
+        for (Map<String, Object> a : jdbc.queryForList(
+                "SELECT a.id, a.menu_id, a.code, m.app_code FROM tq_resource_action a JOIN tq_resource_menu m ON m.id = a.menu_id WHERE a.deleted = FALSE AND m.deleted = FALSE ORDER BY a.id")) {
+            String aApp = str(a.get("app_code"));
+            if (!targetApp.isEmpty() && !targetApp.equals(aApp)) continue;
+            if (!actor.superAdmin() && !effectiveAppSet.contains(aApp)) continue;
+            long aid = ((Number) a.get("id")).longValue();
+            long mid = ((Number) a.get("menu_id")).longValue();
+            String code = str(a.get("code"));
+            if (actor.superAdmin()) {
+                actionCodes.add(code);
+                actionScopes.put(code, new MeDataScopeView.CompiledScope("ALL", true, false, List.of(), List.of()));
+                continue;
+            }
+            List<Map<String, Object>> grants = actionGrantsByActionId.get(aid);
+            if (grants == null || grants.isEmpty()) continue;
+            actionCodes.add(code);
+            MeDataScopeView.CompiledScope parentScope = menuScopesById.get(mid);
+            actionScopes.put(code, compileGrants(grants, parentScope, orgId, deptId, extraDeptIds, orgChildren, deptChildren, orgsByRegion));
+        }
+
+        return new MeDataScopeView(
+                tid, actor.tenantCode(), actor.superAdmin(),
+                actor.userId(), actor.staffId(), actor.username(), realName,
+                orgId, deptId, new ArrayList<>(extraDeptIds),
+                ancestorOrgIds, new ArrayList<>(ancestorDeptSet),
+                roleCodes, subscribedApps, pageCodes, actionCodes,
+                menuScopes, actionScopes);
+    }
+
+    @Override
+    public Map<String, Object> loadAclPrincipals(ActorContext actor) {
+        long tid = actor.tenantId();
+        List<Map<String, Object>> orgs = new ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT id, parent_id, code, name FROM tq_org WHERE tenant_id = ? AND deleted = FALSE AND status = 'ACTIVE' ORDER BY id", tid)) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", ((Number) r.get("id")).longValue());
+            item.put("parentId", r.get("parent_id") instanceof Number n ? n.longValue() : null);
+            item.put("code", str(r.get("code")));
+            item.put("name", str(r.get("name")));
+            orgs.add(item);
+        }
+        List<Map<String, Object>> depts = new ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT id, org_id, parent_id, code, name FROM tq_dept WHERE tenant_id = ? AND deleted = FALSE AND status = 'ACTIVE' ORDER BY id", tid)) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", ((Number) r.get("id")).longValue());
+            item.put("orgId", r.get("org_id") instanceof Number n ? n.longValue() : null);
+            item.put("parentId", r.get("parent_id") instanceof Number n ? n.longValue() : null);
+            item.put("code", str(r.get("code")));
+            item.put("name", str(r.get("name")));
+            depts.add(item);
+        }
+        List<Map<String, Object>> roles = new ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT id, code, name, app_code FROM tq_role WHERE deleted = FALSE AND status = 'ACTIVE' AND (tenant_id = ? OR (tenant_id = 0 AND is_platform_admin = FALSE)) ORDER BY id", tid)) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", ((Number) r.get("id")).longValue());
+            item.put("code", str(r.get("code")));
+            item.put("name", str(r.get("name")));
+            item.put("appCode", str(r.get("app_code")));
+            roles.add(item);
+        }
+        List<Map<String, Object>> users = new ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT u.id AS user_id, u.username, COALESCE(NULLIF(u.display_name, ''), u.real_name) AS real_name, s.org_id, s.dept_id "
+                        + "FROM tq_staff s JOIN tq_user u ON u.id = s.user_id "
+                        + "WHERE s.tenant_id = ? AND s.deleted = FALSE AND u.deleted = FALSE AND u.status = 'ACTIVE' ORDER BY u.id", tid)) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("userId", ((Number) r.get("user_id")).longValue());
+            item.put("username", str(r.get("username")));
+            item.put("realName", str(r.get("real_name")));
+            item.put("orgId", r.get("org_id") instanceof Number n ? n.longValue() : null);
+            item.put("deptId", r.get("dept_id") instanceof Number n ? n.longValue() : null);
+            users.add(item);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("orgs", orgs);
+        out.put("depts", depts);
+        out.put("roles", roles);
+        out.put("users", users);
+        return out;
+    }
+
+    private MeDataScopeView.CompiledScope compileGrants(
+            List<Map<String, Object>> grants,
+            MeDataScopeView.CompiledScope parentScope,
+            Long orgId,
+            Long deptId,
+            Set<Long> extraDeptIds,
+            Map<Long, List<Long>> orgChildren,
+            Map<Long, List<Long>> deptChildren,
+            Map<Long, List<Long>> orgsByRegion) {
+        boolean isAll = false;
+        Set<Long> allowedOrgs = new LinkedHashSet<>();
+        Set<Long> allowedDepts = new LinkedHashSet<>();
+        String widest = "SELF";
+        int widestRank = 0;
+
+        for (Map<String, Object> g : grants) {
+            String rawScope = strOrDefault(g.get("data_scope"), parentScope != null ? "FOLLOW_PAGE" : "SELF");
+            if ("FOLLOW_PAGE".equals(rawScope) && parentScope != null) {
+                if (parentScope.all()) {
+                    isAll = true;
+                    widest = "ALL";
+                    widestRank = 100;
+                } else {
+                    allowedOrgs.addAll(parentScope.orgIds());
+                    allowedDepts.addAll(parentScope.deptIds());
+                    int pr = scopeRank(parentScope.scope());
+                    if (pr > widestRank) {
+                        widestRank = pr;
+                        widest = parentScope.scope();
+                    }
+                }
+                continue;
+            }
+            String effectiveScope = rawScope;
+            if (parentScope != null && !parentScope.all() && !DataScopePolicy.isScopeWithin(effectiveScope, parentScope.scope())) {
+                effectiveScope = parentScope.scope();
+            }
+            int r = scopeRank(effectiveScope);
+            if (r > widestRank) {
+                widestRank = r;
+                widest = effectiveScope;
+            }
+            switch (effectiveScope) {
+                case "ALL" -> isAll = true;
+                case "ORG_AND_SUB" -> {
+                    if (orgId != null) allowedOrgs.addAll(collectDescendants(orgId, orgChildren));
+                }
+                case "ORG" -> {
+                    if (orgId != null) allowedOrgs.add(orgId);
+                }
+                case "DEPT_AND_SUB" -> {
+                    if (deptId != null) allowedDepts.addAll(collectDescendants(deptId, deptChildren));
+                    for (Long ed : extraDeptIds) allowedDepts.addAll(collectDescendants(ed, deptChildren));
+                }
+                case "DEPT" -> {
+                    if (deptId != null) allowedDepts.add(deptId);
+                    allowedDepts.addAll(extraDeptIds);
+                }
+                case "REGION" -> {
+                    for (Map<String, Object> t : json.parseMapList(g.get("scope_targets"))) {
+                        Long rid = extractTargetId(t);
+                        if (rid != null) allowedOrgs.addAll(orgsByRegion.getOrDefault(rid, List.of()));
+                    }
+                }
+                case "CUSTOM" -> {
+                    for (Map<String, Object> t : json.parseMapList(g.get("scope_targets"))) {
+                        String type = str(t.get("type")).toUpperCase(java.util.Locale.ROOT);
+                        Long targetId = extractTargetId(t);
+                        if (targetId == null) continue;
+                        if ("DEPT".equals(type)) allowedDepts.add(targetId);
+                        else if ("DEPT_AND_SUB".equals(type)) allowedDepts.addAll(collectDescendants(targetId, deptChildren));
+                        else if ("ORG_AND_SUB".equals(type)) allowedOrgs.addAll(collectDescendants(targetId, orgChildren));
+                        else allowedOrgs.add(targetId);
+                    }
+                }
+                default -> { /* SELF */ }
+            }
+        }
+        if (isAll) {
+            return new MeDataScopeView.CompiledScope("ALL", true, false, List.of(), List.of());
+        }
+        boolean selfOnly = allowedOrgs.isEmpty() && allowedDepts.isEmpty();
+        return new MeDataScopeView.CompiledScope(widest, false, selfOnly, new ArrayList<>(allowedOrgs), new ArrayList<>(allowedDepts));
+    }
+
+    private static int scopeRank(String scope) {
+        return switch (scope == null ? "SELF" : scope) {
+            case "ALL" -> 100;
+            case "ORG_AND_SUB" -> 80;
+            case "ORG" -> 70;
+            case "REGION" -> 65;
+            case "DEPT_AND_SUB" -> 60;
+            case "DEPT" -> 50;
+            case "CUSTOM" -> 40;
+            default -> 10;
+        };
+    }
+
+    private static Long extractTargetId(Map<String, Object> t) {
+        Object v = t.get("id");
+        if (v == null) v = t.get("targetId");
+        if (v == null) v = t.get("orgId");
+        if (v == null) v = t.get("regionId");
+        if (v instanceof Number n) return n.longValue();
+        if (v != null) {
+            try { return Long.parseLong(String.valueOf(v).trim()); } catch (NumberFormatException ignored) { return null; }
+        }
+        return null;
+    }
+
+    private static List<Long> collectAncestors(Long startId, Map<Long, Long> parentMap) {
+        if (startId == null) return List.of();
+        Set<Long> visited = new LinkedHashSet<>();
+        Long cur = startId;
+        while (cur != null && visited.add(cur)) {
+            cur = parentMap.get(cur);
+        }
+        return new ArrayList<>(visited);
+    }
+
+    private static List<Long> collectDescendants(Long startId, Map<Long, List<Long>> childrenMap) {
+        if (startId == null) return List.of();
+        Set<Long> visited = new LinkedHashSet<>();
+        java.util.ArrayDeque<Long> q = new java.util.ArrayDeque<>();
+        visited.add(startId);
+        q.add(startId);
+        while (!q.isEmpty()) {
+            Long cur = q.poll();
+            for (Long child : childrenMap.getOrDefault(cur, List.of())) {
+                if (visited.add(child)) q.add(child);
+            }
+        }
+        return new ArrayList<>(visited);
     }
 
     @Override

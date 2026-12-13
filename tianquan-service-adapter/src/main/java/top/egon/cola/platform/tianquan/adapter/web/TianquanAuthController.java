@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.*;
 import top.egon.cola.platform.tianquan.application.AuthApplicationService;
 import top.egon.cola.platform.tianquan.application.OAuthSecurityApplicationService;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
+import top.egon.cola.platform.tianquan.facade.MeDataScopeView;
 import top.egon.cola.platform.tianquan.facade.MePermissionsView;
 
 import java.nio.charset.StandardCharsets;
@@ -82,6 +83,17 @@ public class TianquanAuthController {
     @GetMapping("/api/v1/tianquan/me/permissions")
     public TianquanApiResponse<MePermissionsView> mePermissions() {
         return TianquanApiResponse.ok(authService.loadMePermissions(actorResolver.requireActor()));
+    }
+
+    @GetMapping("/api/v1/tianquan/me/data-scope")
+    public TianquanApiResponse<MeDataScopeView> meDataScope(
+            @RequestParam(required = false) String appCode) {
+        return TianquanApiResponse.ok(authService.loadMeDataScope(actorResolver.requireActor(), appCode));
+    }
+
+    @GetMapping("/api/v1/tianquan/me/acl-principals")
+    public TianquanApiResponse<Map<String, Object>> aclPrincipals() {
+        return TianquanApiResponse.ok(authService.loadAclPrincipals(actorResolver.requireActor()));
     }
 
     @GetMapping("/api/v1/tianquan/dashboard/overview")

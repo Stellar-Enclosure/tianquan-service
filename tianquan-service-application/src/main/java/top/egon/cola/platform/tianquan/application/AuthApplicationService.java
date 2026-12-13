@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import top.egon.cola.platform.tianquan.domain.gateway.AuthGateway;
 import top.egon.cola.platform.tianquan.facade.ActorContext;
+import top.egon.cola.platform.tianquan.facade.MeDataScopeView;
 import top.egon.cola.platform.tianquan.facade.MePermissionsView;
 
 import java.util.Map;
@@ -41,6 +42,16 @@ public class AuthApplicationService {
     @Transactional(readOnly = true)
     public MePermissionsView loadMePermissions(ActorContext actor) {
         return authGateway.loadMePermissions(actor);
+    }
+
+    @Transactional(readOnly = true)
+    public MeDataScopeView loadMeDataScope(ActorContext actor, String appCode) {
+        return authGateway.loadMeDataScope(actor, appCode);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> loadAclPrincipals(ActorContext actor) {
+        return authGateway.loadAclPrincipals(actor);
     }
 
     @Transactional(readOnly = true)

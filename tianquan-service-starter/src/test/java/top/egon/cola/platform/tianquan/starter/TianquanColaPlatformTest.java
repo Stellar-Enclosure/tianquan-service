@@ -967,4 +967,32 @@ class TianquanColaPlatformTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records.length()").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
     }
+
+    @Test
+    void shouldExposeYaoguangSixMenusCompiledDataScopeAndAclPrincipals() throws Exception {
+        String token = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "DataScope Test");
+
+        mockMvc.perform(get("/api/v1/tianquan/me/data-scope")
+                        .param("appCode", "yaoguang")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.superAdmin").value(true))
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'yaoguang.page.knowledge')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'yaoguang.page.categories')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'yaoguang.page.wiki')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'yaoguang.page.assistant')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'yaoguang.page.retrieval')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'yaoguang.page.jobs')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.menuScopes['yaoguang.page.knowledge'].all").value(true))
+                .andExpect(jsonPath("$.data.actionScopes['yaoguang:doc:write_text'].all").value(true));
+
+        mockMvc.perform(get("/api/v1/tianquan/me/acl-principals")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orgs").isArray())
+                .andExpect(jsonPath("$.data.depts").isArray())
+                .andExpect(jsonPath("$.data.roles").isArray())
+                .andExpect(jsonPath("$.data.users").isArray());
+    }
 }
