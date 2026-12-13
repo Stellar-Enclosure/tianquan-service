@@ -48,6 +48,7 @@ tianquan:
     db-password: ${TIANQUAN_TIANSHU_DB_PASSWORD:}
   gateway:
     enabled: ${TIANQUAN_GATEWAY_ENABLED:false}
+    reconcile-on-startup: ${TIANQUAN_GATEWAY_RECONCILE_ON_STARTUP:true}
     namespace: ${TIANQUAN_GATEWAY_NAMESPACE:ziwei-test}
     name: ${TIANQUAN_GATEWAY_NAME:stellar-test-gw}
     section-name: ${TIANQUAN_GATEWAY_SECTION_NAME:tenant-entry-https}

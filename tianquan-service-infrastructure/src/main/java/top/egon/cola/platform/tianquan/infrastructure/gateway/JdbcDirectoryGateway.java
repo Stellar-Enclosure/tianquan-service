@@ -1,5 +1,10 @@
 package top.egon.cola.platform.tianquan.infrastructure.gateway;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
@@ -32,6 +37,7 @@ import static top.egon.cola.platform.tianquan.infrastructure.gateway.JdbcSupport
 @Repository
 public class JdbcDirectoryGateway implements DirectoryGateway {
 
+    private static final Logger log = LoggerFactory.getLogger(JdbcDirectoryGateway.class);
     private static final java.util.regex.Pattern SUBDOMAIN_PATTERN = java.util.regex.Pattern.compile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$");
 
     private final JdbcTemplate jdbc;
@@ -40,6 +46,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     private final OperationLogGateway opLog;
     private final TenantGatewayRouteGateway routeGateway;
     private final TenantBootstrapPublisher bootstrapPublisher;
+    private final boolean reconcileRoutesOnStartup;
 
     public JdbcDirectoryGateway(
             JdbcTemplate jdbc,
@@ -47,7 +54,8 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
             RbacGateway rbac,
             OperationLogGateway opLog,
             TenantGatewayRouteGateway routeGateway,
-            TenantBootstrapPublisher bootstrapPublisher
+            TenantBootstrapPublisher bootstrapPublisher,
+            @Value("${tianquan.gateway.reconcile-on-startup:true}") boolean reconcileRoutesOnStartup
     ) {
         this.jdbc = jdbc;
         this.json = json;
@@ -55,6 +63,59 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         this.opLog = opLog;
         this.routeGateway = routeGateway;
         this.bootstrapPublisher = bootstrapPublisher;
+        this.reconcileRoutesOnStartup = reconcileRoutesOnStartup;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void reconcileTenantRoutesOnStartup() {
+        if (!reconcileRoutesOnStartup || !routeGateway.isEnabled()) {
+            return;
+        }
+        reconcileActiveTenantRoutes();
+    }
+
+    int reconcileActiveTenantRoutes() {
+        List<Map<String, Object>> tenants = jdbc.queryForList(
+                "SELECT id, code, subdomain, domain, status FROM tq_tenant WHERE deleted = FALSE AND UPPER(status) = 'ACTIVE' ORDER BY id");
+        if (tenants.isEmpty()) {
+            return 0;
+        }
+        Map<Long, List<Map<String, Object>>> subsByTenant = loadTenantSubscriptionsMap(null);
+        int syncedCount = 0;
+        int failedCount = 0;
+        int skippedCount = 0;
+        for (Map<String, Object> t : tenants) {
+            long id = ((Number) t.get("id")).longValue();
+            String code = str(t.get("code"));
+            try {
+                String subdomain = str(t.get("subdomain"));
+                if (subdomain.isEmpty()) {
+                    subdomain = extractSubdomainFromDomain(str(t.get("domain")));
+                    if (!subdomain.isEmpty()) {
+                        jdbc.update("UPDATE tq_tenant SET subdomain = ?, domain = ?, update_time = CURRENT_TIMESTAMP WHERE id = ?",
+                                subdomain, routeGateway.buildDomain(subdomain), id);
+                    }
+                }
+                if (subdomain.isEmpty()) {
+                    skippedCount++;
+                    continue;
+                }
+                List<String> effectiveApps = extractEffectiveApps(subsByTenant.getOrDefault(id, List.of()));
+                TenantGatewayRouteGateway.RouteSyncResult res = applyRouteSync(id, code, subdomain, str(t.get("status")), effectiveApps);
+                if ("FAILED".equalsIgnoreCase(res.status())) {
+                    failedCount++;
+                    log.warn("Startup Cilium route reconcile failed for tenant={} (id={}): {}", code, id, res.message());
+                } else {
+                    syncedCount++;
+                }
+            } catch (Exception ex) {
+                failedCount++;
+                log.warn("Startup Cilium route reconcile error for tenant={} (id={}): {}", code, id, ex.getMessage());
+            }
+        }
+        log.info("Reconciled active tenant Cilium Gateway routes on startup: total={}, synced={}, failed={}, skipped={}",
+                tenants.size(), syncedCount, failedCount, skippedCount);
+        return syncedCount;
     }
 
     @Override
