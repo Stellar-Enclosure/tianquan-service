@@ -13,7 +13,7 @@
 
     <groupId>top.egon</groupId>
     <artifactId>tianquan-auth-starter</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.1</version>
     <packaging>jar</packaging>
     <name>tianquan-auth-starter</name>
     <description>Unified Tianquan OAuth2/JWT verification, Redis Hash channel session store, and client_credentials SDK starter.</description>

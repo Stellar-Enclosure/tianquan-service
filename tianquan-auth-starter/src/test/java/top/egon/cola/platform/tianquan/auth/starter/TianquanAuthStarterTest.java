@@ -9,6 +9,8 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -29,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -252,5 +255,22 @@ class TianquanAuthStarterTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void autoConfigurationSucceedsWhenMultipleNonPrimaryClocksAndObjectMappersExist() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(TianquanAuthAutoConfiguration.class))
+                .withBean("knowledgeClock", Clock.class, Clock::systemUTC)
+                .withBean("egonColaClock", Clock.class, Clock::systemUTC)
+                .withBean("idpClock", Clock.class, Clock::systemUTC)
+                .withBean("rbac3Clock", Clock.class, Clock::systemUTC)
+                .withBean("primaryLikeMapperA", ObjectMapper.class, ObjectMapper::new)
+                .withBean("secondaryMapperB", ObjectMapper.class, ObjectMapper::new)
+                .run(ctx -> {
+                    assertNotNull(ctx.getBean(TianquanSessionStore.class));
+                    assertNotNull(ctx.getBean(TianquanJwtVerifier.class));
+                    assertNotNull(ctx.getBean(TianquanClientCredentialsClient.class));
+                });
     }
 }

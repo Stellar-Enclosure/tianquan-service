@@ -39,7 +39,7 @@ public class TianquanAuthAutoConfiguration {
             TianquanAuthProperties properties,
             ObjectProvider<ObjectMapper> objectMapperProvider
     ) {
-        ObjectMapper mapper = objectMapperProvider.getIfAvailable(ObjectMapper::new);
+        ObjectMapper mapper = resolveObjectMapper(objectMapperProvider);
         TianquanAuthProperties.RedisProperties redis = properties.getRedis();
         if (!redis.isEnabled()) {
             log.info("TianquanAuth session store initialized in-memory (tianquan.auth.redis.enabled=false)");
@@ -65,7 +65,7 @@ public class TianquanAuthAutoConfiguration {
             TianquanJwtVerifier.JwksKeySource keySource,
             ObjectProvider<Clock> clockProvider
     ) {
-        Clock clock = clockProvider.getIfAvailable(Clock::systemUTC);
+        Clock clock = resolveClock(clockProvider);
         return new TianquanJwtVerifier(properties, sessionStore, keySource, clock);
     }
 
@@ -76,9 +76,17 @@ public class TianquanAuthAutoConfiguration {
             ObjectProvider<ObjectMapper> objectMapperProvider,
             ObjectProvider<Clock> clockProvider
     ) {
-        ObjectMapper mapper = objectMapperProvider.getIfAvailable(ObjectMapper::new);
-        Clock clock = clockProvider.getIfAvailable(Clock::systemUTC);
+        ObjectMapper mapper = resolveObjectMapper(objectMapperProvider);
+        Clock clock = resolveClock(clockProvider);
         return new TianquanClientCredentialsClient(properties, mapper, clock);
+    }
+
+    private static ObjectMapper resolveObjectMapper(ObjectProvider<ObjectMapper> provider) {
+        return provider.getIfUnique(() -> provider.orderedStream().findFirst().orElseGet(ObjectMapper::new));
+    }
+
+    private static Clock resolveClock(ObjectProvider<Clock> provider) {
+        return provider.getIfUnique(Clock::systemUTC);
     }
 
     private static RedissonClient createDedicatedRedisson(TianquanAuthProperties.RedisProperties redis) {
