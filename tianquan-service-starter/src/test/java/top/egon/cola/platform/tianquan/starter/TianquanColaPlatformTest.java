@@ -757,7 +757,10 @@ class TianquanColaPlatformTest {
         Map<String, Object> tianshuApp = apps.stream()
                 .filter(a -> "tianshu".equals(a.get("appCode")))
                 .findFirst().orElseThrow();
+        assertThat(tianshuApp.get("appName")).isEqualTo("天枢 · 元数据与智能体配置");
         List<Map<String, Object>> tianshuPages = (List<Map<String, Object>>) tianshuApp.get("pages");
+        assertThat(tianshuPages.stream().map(p -> String.valueOf(p.get("groupLabel"))))
+                .doesNotContain("运行态", "配置管理");
         List<String> modelingRoutes = tianshuPages.stream()
                 .filter(p -> "企业建模基础资料".equals(p.get("groupLabel")))
                 .map(p -> String.valueOf(p.get("route")))
@@ -770,6 +773,14 @@ class TianquanColaPlatformTest {
                 "/modeling/tax-id-types",
                 "/modeling/industries"
         );
+
+        Map<String, Object> tianxuanApp = apps.stream()
+                .filter(a -> "tianxuan".equals(a.get("appCode")))
+                .findFirst().orElseThrow();
+        assertThat(tianxuanApp.get("appName")).isEqualTo("天璇 · 云原生运维与运行治理");
+        List<Map<String, Object>> tianxuanPages = (List<Map<String, Object>>) tianxuanApp.get("pages");
+        assertThat(tianxuanPages.stream().map(p -> String.valueOf(p.get("groupLabel"))).distinct())
+                .contains("运行概览", "动态线程池", "Kubernetes 运行控制台", "动态配置与实例治理");
 
         // 2. Organization 6-section creation + accounting org validation
         mockMvc.perform(post("/api/v1/tianquan/organizations")
