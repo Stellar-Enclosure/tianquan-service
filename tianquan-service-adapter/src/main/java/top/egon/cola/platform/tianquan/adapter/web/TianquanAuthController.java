@@ -1,5 +1,7 @@
 package top.egon.cola.platform.tianquan.adapter.web;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.CacheControl;
@@ -8,6 +10,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianquan.application.AuthApplicationService;
 import top.egon.cola.platform.tianquan.application.OAuthSecurityApplicationService;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanAuthProperties;
@@ -24,6 +28,13 @@ import java.util.Locale;
 import java.util.Map;
 
 @RestController
+@Tag(name = "tianquan")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianquan",
+        entityDomainName = "天权统一身份与权限实体域",
+        interfaceGroupCode = "tianquan")
 public class TianquanAuthController {
 
     public static final String REFRESH_COOKIE_NAME = "tq_rt";
@@ -46,6 +57,8 @@ public class TianquanAuthController {
         this.authProperties = authProperties;
     }
 
+    @Operation(operationId = "tianquan.auth.resolveTenant", summary = "Resolve tenant metadata by request host")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/api/v1/tianquan/auth/resolve-tenant")
     public TianquanApiResponse<Map<String, Object>> resolveTenant(
             @RequestParam(required = false) String host,
@@ -54,6 +67,8 @@ public class TianquanAuthController {
         return TianquanApiResponse.ok(authService.resolveTenantByHost(targetHost));
     }
 
+    @Operation(operationId = "tianquan.auth.login", summary = "Authenticate user and issue Tianquan session token")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PostMapping("/api/v1/tianquan/auth/login")
     public ResponseEntity<TianquanApiResponse<Map<String, Object>>> login(
             @RequestBody Map<String, Object> body,
@@ -86,6 +101,8 @@ public class TianquanAuthController {
         return builder.body(TianquanApiResponse.ok(data));
     }
 
+    @Operation(operationId = "tianquan.auth.refresh", summary = "Refresh Tianquan access token")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PostMapping("/api/v1/tianquan/auth/refresh")
     public ResponseEntity<TianquanApiResponse<Map<String, Object>>> refresh(
             @RequestBody(required = false) Map<String, Object> body,
@@ -135,6 +152,8 @@ public class TianquanAuthController {
         return builder.body(TianquanApiResponse.ok(data));
     }
 
+    @Operation(operationId = "tianquan.auth.logout", summary = "Logout current terminal session")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PostMapping("/api/v1/tianquan/auth/logout")
     public ResponseEntity<TianquanApiResponse<Void>> logout(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
@@ -168,28 +187,38 @@ public class TianquanAuthController {
                 .body(TianquanApiResponse.ok("已退出当前端会话", null));
     }
 
+    @Operation(operationId = "tianquan.auth.mePermissions", summary = "Get current actor RBAC3 effective permissions")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/api/v1/tianquan/me/permissions")
     public TianquanApiResponse<MePermissionsView> mePermissions() {
         return TianquanApiResponse.ok(authService.loadMePermissions(actorResolver.requireActor()));
     }
 
+    @Operation(operationId = "tianquan.auth.meDataScope", summary = "Get current actor RBAC3 data scope")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/api/v1/tianquan/me/data-scope")
     public TianquanApiResponse<MeDataScopeView> meDataScope(
             @RequestParam(required = false) String appCode) {
         return TianquanApiResponse.ok(authService.loadMeDataScope(actorResolver.requireActor(), appCode));
     }
 
+    @Operation(operationId = "tianquan.auth.aclPrincipals", summary = "List ACL candidate principals")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/api/v1/tianquan/me/acl-principals")
     public TianquanApiResponse<Map<String, Object>> aclPrincipals() {
         return TianquanApiResponse.ok(authService.loadAclPrincipals(actorResolver.requireActor()));
     }
 
+    @Operation(operationId = "tianquan.auth.dashboardOverview", summary = "Get Tianquan dashboard overview")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/api/v1/tianquan/dashboard/overview")
     public TianquanApiResponse<Map<String, Object>> dashboardOverview(
             @RequestParam(required = false) String tz) {
         return TianquanApiResponse.ok(authService.loadDashboardOverview(actorResolver.requireActor(), tz));
     }
 
+    @Operation(operationId = "tianquan.auth.portalRuntimeConfig", summary = "Get portal micro-frontend runtime config.js")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping(value = "/api/v1/tianquan/portal/config.js", produces = "application/javascript;charset=UTF-8")
     public ResponseEntity<byte[]> portalRuntimeConfig(HttpServletRequest request) {
         String host = resolveRequestHost(request).replaceAll("[^a-z0-9.-]", "");
@@ -223,13 +252,35 @@ public class TianquanAuthController {
                 .body(js.getBytes(StandardCharsets.UTF_8));
     }
 
-    @GetMapping({"/.well-known/jwks.json", "/api/v1/tianquan/security/jwks"})
+    @Operation(operationId = "tianquan.auth.wellKnownJwks", summary = "Get public JWKS at well-known path")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @GetMapping("/.well-known/jwks.json")
     public Map<String, Object> jwks() {
         return securityService.publicJwks();
     }
 
-    @GetMapping({"/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"})
+    @Operation(operationId = "tianquan.auth.securityJwks", summary = "Get public JWKS at Tianquan API path")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @GetMapping("/api/v1/tianquan/security/jwks")
+    public Map<String, Object> securityJwks() {
+        return jwks();
+    }
+
+    @Operation(operationId = "tianquan.auth.openidConfiguration", summary = "Get OpenID Connect discovery metadata")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @GetMapping("/.well-known/openid-configuration")
     public Map<String, Object> openidConfiguration(HttpServletRequest request) {
+        return buildDiscoveryDocument(request);
+    }
+
+    @Operation(operationId = "tianquan.auth.oauthAuthorizationServerMetadata", summary = "Get OAuth 2.0 Authorization Server metadata")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @GetMapping("/.well-known/oauth-authorization-server")
+    public Map<String, Object> oauthAuthorizationServerMetadata(HttpServletRequest request) {
+        return buildDiscoveryDocument(request);
+    }
+
+    private Map<String, Object> buildDiscoveryDocument(HttpServletRequest request) {
         String host = resolveRequestHost(request);
         String basePrefix;
         if (!host.isBlank() && !isLocalHost(host) && !host.endsWith(".svc.cluster.local")) {

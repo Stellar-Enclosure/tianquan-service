@@ -1,11 +1,15 @@
 package top.egon.cola.platform.tianquan.adapter.web;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianquan.application.OAuthSecurityApplicationService;
 import top.egon.cola.platform.tianquan.common.TianquanOAuth2Exception;
 
@@ -21,6 +25,13 @@ import java.util.Map;
  * JWT issuance and public JWKS exposure.
  */
 @RestController
+@Tag(name = "tianquan")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianquan",
+        entityDomainName = "天权统一身份与权限实体域",
+        interfaceGroupCode = "tianquan")
 public class TianquanOAuth2Controller {
 
     private final OAuthSecurityApplicationService securityService;
@@ -29,15 +40,26 @@ public class TianquanOAuth2Controller {
         this.securityService = securityService;
     }
 
-    @GetMapping({"/oauth2/jwks", "/api/v1/tianquan/oauth2/jwks"})
+    @Operation(operationId = "tianquan.oauth2.jwks", summary = "Get OAuth2 public JWKS")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @GetMapping("/oauth2/jwks")
     public ResponseEntity<Map<String, Object>> jwks() {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePublic())
                 .body(securityService.publicJwks());
     }
 
+    @Operation(operationId = "tianquan.oauth2.apiJwks", summary = "Get OAuth2 public JWKS at API v1 path")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @GetMapping("/api/v1/tianquan/oauth2/jwks")
+    public ResponseEntity<Map<String, Object>> apiJwks() {
+        return jwks();
+    }
+
+    @Operation(operationId = "tianquan.oauth2.issueToken", summary = "Issue OAuth2 client_credentials JWT")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PostMapping(
-            value = {"/oauth2/token", "/api/v1/tianquan/oauth2/token"},
+            value = "/oauth2/token",
             consumes = {MediaType.APPLICATION_FORM_URLENCODED_VALUE, MediaType.ALL_VALUE}
     )
     public ResponseEntity<Map<String, Object>> issueTokenForm(
@@ -54,6 +76,20 @@ public class TianquanOAuth2Controller {
         );
     }
 
+    @Operation(operationId = "tianquan.oauth2.apiIssueToken", summary = "Issue OAuth2 client_credentials JWT at API v1 path")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @PostMapping(
+            value = "/api/v1/tianquan/oauth2/token",
+            consumes = {MediaType.APPLICATION_FORM_URLENCODED_VALUE, MediaType.ALL_VALUE}
+    )
+    public ResponseEntity<Map<String, Object>> apiIssueTokenForm(
+            @RequestParam Map<String, String> params,
+            HttpServletRequest request
+    ) {
+        return issueTokenForm(params, request);
+    }
+
+    @Operation(hidden = true)
     @PostMapping(
             value = {"/oauth2/token", "/api/v1/tianquan/oauth2/token"},
             consumes = MediaType.APPLICATION_JSON_VALUE

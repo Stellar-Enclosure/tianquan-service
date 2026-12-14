@@ -1,11 +1,15 @@
 package top.egon.cola.platform.tianquan.adapter.web;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianquan.application.FileStorageApplicationService;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
@@ -17,6 +21,13 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/tianquan/files")
+@Tag(name = "tianquan")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianquan",
+        entityDomainName = "天权统一身份与权限实体域",
+        interfaceGroupCode = "tianquan")
 public class TianquanFileController {
 
     private final FileStorageApplicationService fileService;
@@ -27,6 +38,8 @@ public class TianquanFileController {
         this.actorResolver = actorResolver;
     }
 
+    @Operation(operationId = "tianquan.file.upload", summary = "Upload file attachment to S3 object storage")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public TianquanApiResponse<Map<String, Object>> upload(
             @RequestParam("file") MultipartFile file,
@@ -44,6 +57,8 @@ public class TianquanFileController {
         }
     }
 
+    @Operation(operationId = "tianquan.file.download", summary = "Download file attachment from S3 object storage")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/download")
     public ResponseEntity<byte[]> download(@RequestParam("key") String key) {
         FileStorageGateway.StoredObject obj = fileService.download(actorResolver.requireActor(), key);

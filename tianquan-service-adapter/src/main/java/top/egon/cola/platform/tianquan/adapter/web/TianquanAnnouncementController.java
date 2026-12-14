@@ -1,6 +1,10 @@
 package top.egon.cola.platform.tianquan.adapter.web;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianquan.application.AnnouncementApplicationService;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
@@ -10,6 +14,13 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/tianquan")
+@Tag(name = "tianquan")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianquan",
+        entityDomainName = "天权统一身份与权限实体域",
+        interfaceGroupCode = "tianquan")
 public class TianquanAnnouncementController {
 
     private final AnnouncementApplicationService service;
@@ -20,6 +31,8 @@ public class TianquanAnnouncementController {
         this.actorResolver = actorResolver;
     }
 
+    @Operation(operationId = "tianquan.announcement.pageAnnouncements", summary = "Page announcements")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/announcements/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageAnnouncements(
             @RequestParam(required = false) String title,
@@ -31,33 +44,45 @@ public class TianquanAnnouncementController {
                 actorResolver.requireActor(), title, category, status, TianquanPageQuery.of(pageNo, pageSize)));
     }
 
+    @Operation(operationId = "tianquan.announcement.createAnnouncement", summary = "Create announcement")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PostMapping("/announcements")
     public TianquanApiResponse<Map<String, Object>> createAnnouncement(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createAnnouncement(actorResolver.requireActor(), body == null ? Map.of() : body));
     }
 
+    @Operation(operationId = "tianquan.announcement.updateAnnouncement", summary = "Update announcement")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PutMapping("/announcements/{id}")
     public TianquanApiResponse<Map<String, Object>> updateAnnouncement(
             @PathVariable long id, @RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.updateAnnouncement(actorResolver.requireActor(), id, body == null ? Map.of() : body));
     }
 
+    @Operation(operationId = "tianquan.announcement.publishAnnouncement", summary = "Publish announcement")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PostMapping("/announcements/{id}/publish")
     public TianquanApiResponse<Map<String, Object>> publishAnnouncement(@PathVariable long id) {
         return TianquanApiResponse.ok(service.publishAnnouncement(actorResolver.requireActor(), id));
     }
 
+    @Operation(operationId = "tianquan.announcement.archiveAnnouncement", summary = "Archive announcement")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @PostMapping("/announcements/{id}/archive")
     public TianquanApiResponse<Map<String, Object>> archiveAnnouncement(@PathVariable long id) {
         return TianquanApiResponse.ok(service.archiveAnnouncement(actorResolver.requireActor(), id));
     }
 
+    @Operation(operationId = "tianquan.announcement.deleteAnnouncement", summary = "Delete announcement")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @DeleteMapping("/announcements/{id}")
     public TianquanApiResponse<Void> deleteAnnouncement(@PathVariable long id) {
         service.deleteAnnouncement(actorResolver.requireActor(), id);
         return TianquanApiResponse.ok("公告已删除", null);
     }
 
+    @Operation(operationId = "tianquan.announcement.listPortalAnnouncements", summary = "List portal announcements")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/portal/announcements")
     public TianquanApiResponse<Map<String, Object>> listPortalAnnouncements(
             @RequestParam(required = false, defaultValue = "6") Integer limit) {

@@ -37,6 +37,25 @@ spring:
 egon:
   cola:
     component:
+      yuheng:
+        openapi:
+          enabled: ${YUHENG_OPENAPI_REPORTING_ENABLED:false}
+          published-groups:
+            - tianquan
+          biz-code: ${TIANQUAN_RESOURCE_BIZ_CODE:xingyuan}
+          application-code: ${TIANQUAN_RESOURCE_APP_CODE:tianquan-service}
+          application-name: ${TIANQUAN_APPLICATION_NAME:Tianquan Service}
+          env: ${DEPLOYMENT_ENV:local}
+          namespace: ${DEPLOYMENT_NAMESPACE:default}
+          resource-uri: ${TIANQUAN_RESOURCE_URI:}
+          artifact-version: ${TIANQUAN_ARTIFACT_VERSION:0.1.0}
+          build-id: ${TIANQUAN_BUILD_ID:local}
+          reporting:
+            admin-base-url: ${YUHENG_ADMIN_BASE_URL:}
+            access-key: ${YUHENG_REPORT_ACCESS_KEY:}
+            secret-key: ${YUHENG_REPORT_SECRET_KEY:}
+            ca-cert-file: ${YUHENG_REPORT_CA_CERT_FILE:}
+            fail-fast: ${YUHENG_OPENAPI_REPORT_FAIL_FAST:false}
       cache:
         enabled: false
       id:

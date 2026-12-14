@@ -1,9 +1,13 @@
 package top.egon.cola.platform.tianquan.adapter.web;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
+import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianquan.application.OperationLogApplicationService;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
@@ -14,6 +18,13 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/tianquan")
+@Tag(name = "tianquan")
+@EgonApiCatalog(
+        businessDomainCode = "xingyuan",
+        businessDomainName = "平台治理域",
+        entityDomainCode = "tianquan",
+        entityDomainName = "天权统一身份与权限实体域",
+        interfaceGroupCode = "tianquan")
 public class TianquanOperationLogController {
 
     private final OperationLogApplicationService service;
@@ -24,6 +35,8 @@ public class TianquanOperationLogController {
         this.actorResolver = actorResolver;
     }
 
+    @Operation(operationId = "tianquan.operationLog.queryLogs", summary = "List operation logs")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/operation-logs")
     public TianquanApiResponse<List<Map<String, Object>>> queryLogs(
             @RequestParam(required = false) String biz,
@@ -38,6 +51,8 @@ public class TianquanOperationLogController {
                 actorResolver.requireActor(), biz, tenantId, appCode, staffId, orgId, action, result, summaryQuery));
     }
 
+    @Operation(operationId = "tianquan.operationLog.pageLogs", summary = "Page operation logs")
+    @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/operation-logs/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageLogs(
             @RequestParam(required = false) String biz,
