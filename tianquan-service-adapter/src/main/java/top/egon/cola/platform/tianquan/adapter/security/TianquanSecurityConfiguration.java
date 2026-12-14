@@ -1,5 +1,6 @@
 package top.egon.cola.platform.tianquan.adapter.security;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,7 +37,9 @@ public class TianquanSecurityConfiguration {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.FORWARD).permitAll()
                         .requestMatchers(
+                                "/error",
                                 "/api/v1/tianquan/auth/resolve-tenant",
                                 "/api/v1/tianquan/auth/login",
                                 "/api/v1/tianquan/auth/refresh",

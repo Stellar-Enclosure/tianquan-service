@@ -1,11 +1,11 @@
 package top.egon.cola.platform.tianquan.infrastructure.gateway;
 
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -15,18 +15,27 @@ final class JdbcSupport {
     private JdbcSupport() {}
 
     static long insertReturningId(JdbcTemplate jdbc, String sql, Object... args) {
-        KeyHolder kh = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            PreparedStatement ps = con.prepareStatement(sql, new String[]{"id"});
-            for (int i = 0; i < args.length; i++) {
-                ps.setObject(i + 1, args[i]);
+        Long generated = jdbc.execute((ConnectionCallback<Long>) con -> {
+            try (PreparedStatement ps = con.prepareStatement(sql, new String[]{"id"})) {
+                for (int i = 0; i < args.length; i++) {
+                    ps.setObject(i + 1, args[i]);
+                }
+                ps.executeUpdate();
+                try (ResultSet rs = ps.getGeneratedKeys()) {
+                    if (rs != null && rs.next()) {
+                        Object val = rs.getObject(1);
+                        if (val instanceof Number n) {
+                            return n.longValue();
+                        }
+                        if (val != null) {
+                            return Long.parseLong(String.valueOf(val).trim());
+                        }
+                    }
+                }
+                return 0L;
             }
-            return ps;
-        }, kh);
-        Map<String, Object> keys = kh.getKeys();
-        if (keys != null && keys.get("id") instanceof Number n) return n.longValue();
-        Number key = kh.getKey();
-        return key != null ? key.longValue() : 0L;
+        });
+        return generated != null ? generated : 0L;
     }
 
     static boolean matches(Object value, String filter) {
