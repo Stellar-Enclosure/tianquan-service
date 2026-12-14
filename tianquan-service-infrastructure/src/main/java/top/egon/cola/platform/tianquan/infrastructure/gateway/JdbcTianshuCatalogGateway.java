@@ -84,45 +84,67 @@ public class JdbcTianshuCatalogGateway implements TianshuCatalogGateway {
             return Map.of("source", "local_seeded", "syncedCount", current.size(), "apps", current);
         }
         List<Map<String, Object>> synced = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection(tianshuDbUrl, tianshuDbUser, tianshuDbPassword);
-             PreparedStatement ps = conn.prepareStatement(
-                     "SELECT a.app_code, a.app_name, COALESCE(NULLIF(a.biz_code, ''), NULLIF(b.biz_code, ''), 'ziwei') AS domain_name "
-                             + "FROM ddc_app_t0 a "
-                             + "LEFT JOIN ddc_biz_t0 b ON b.biz_code = a.biz_code AND b.deleted_at IS NULL "
-                             + "WHERE a.deleted_at IS NULL AND a.enabled = TRUE ORDER BY a.id")) {
-            try (ResultSet rs = ps.executeQuery()) {
-                int sort = 10;
-                while (rs.next()) {
-                    String appCode = rs.getString("app_code");
-                    if (appCode == null || appCode.isBlank() || RETIRED_APPS.contains(appCode.toLowerCase())) {
-                        continue;
+        Set<String> seenApps = new java.util.LinkedHashSet<>();
+        int sort = 10;
+        String[] urls = tianshuDbUrl.split(",");
+        try {
+            for (String rawUrl : urls) {
+                String url = rawUrl == null ? "" : rawUrl.trim();
+                if (url.isEmpty()) continue;
+                try (Connection conn = DriverManager.getConnection(url, tianshuDbUser, tianshuDbPassword)) {
+                    for (int shardIdx = 0; shardIdx < 32; shardIdx++) {
+                        String appTable = "ddc_app_t" + shardIdx;
+                        String bizTable = "ddc_biz_t" + shardIdx;
+                        boolean exists = false;
+                        try (PreparedStatement check = conn.prepareStatement("SELECT to_regclass(?) IS NOT NULL")) {
+                            check.setString(1, "public." + appTable);
+                            try (ResultSet crs = check.executeQuery()) {
+                                exists = crs.next() && crs.getBoolean(1);
+                            }
+                        }
+                        if (!exists) continue;
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "SELECT a.app_code, a.app_name, COALESCE(NULLIF(a.biz_code, ''), NULLIF(b.biz_code, ''), 'ziwei') AS domain_name "
+                                        + "FROM " + appTable + " a "
+                                        + "LEFT JOIN " + bizTable + " b ON b.tenant_id = a.tenant_id AND b.biz_code = a.biz_code AND b.deleted_at IS NULL "
+                                        + "WHERE a.deleted_at IS NULL AND a.enabled = TRUE ORDER BY a.id");
+                             ResultSet rs = ps.executeQuery()) {
+                            while (rs.next()) {
+                                String appCode = rs.getString("app_code");
+                                if (appCode == null || appCode.isBlank() || RETIRED_APPS.contains(appCode.toLowerCase())) {
+                                    continue;
+                                }
+                                if (!seenApps.add(appCode)) {
+                                    continue;
+                                }
+                                String rawName = rs.getString("app_name");
+                                String appName = FRIENDLY_NAMES.getOrDefault(appCode, (rawName == null || rawName.isBlank()) ? appCode : rawName);
+                                String domainName = rs.getString("domain_name");
+                                int updated = jdbc.update(
+                                        "UPDATE tq_app SET app_name = ?, domain_name = ?, status = 'ACTIVE' WHERE app_code = ?",
+                                        appName, domainName, appCode);
+                                if (updated == 0) {
+                                    jdbc.update(
+                                            "INSERT INTO tq_app (app_code, app_name, domain_name, default_path, status, sort_order) VALUES (?, ?, ?, ?, 'ACTIVE', ?)",
+                                            appCode, appName, domainName, "/" + appCode, sort);
+                                }
+                                Integer rsCnt = jdbc.queryForObject(
+                                        "SELECT COUNT(*) FROM tq_oauth_resource_server WHERE code = ? AND deleted = FALSE",
+                                        Integer.class, appCode);
+                                if (rsCnt == null || rsCnt == 0) {
+                                    jdbc.update(
+                                            "INSERT INTO tq_oauth_resource_server (code, name, audience, scopes, status, note) VALUES (?, ?, ?, ?, 'ACTIVE', '自动同步自天枢应用目录')",
+                                            appCode, appName + " API", "https://control.stellar.k8s.internal.egon.top/" + appCode + "/api", appCode + ":read, " + appCode + ":write");
+                                }
+                                Map<String, Object> item = new LinkedHashMap<>();
+                                item.put("appCode", appCode);
+                                item.put("appName", appName);
+                                item.put("domainName", domainName);
+                                synced.add(item);
+                                sort += 10;
+                            }
+                        }
                     }
-                    String rawName = rs.getString("app_name");
-                    String appName = FRIENDLY_NAMES.getOrDefault(appCode, (rawName == null || rawName.isBlank()) ? appCode : rawName);
-                    String domainName = rs.getString("domain_name");
-                    int updated = jdbc.update(
-                            "UPDATE tq_app SET app_name = ?, domain_name = ?, status = 'ACTIVE' WHERE app_code = ?",
-                            appName, domainName, appCode);
-                    if (updated == 0) {
-                        jdbc.update(
-                                "INSERT INTO tq_app (app_code, app_name, domain_name, default_path, status, sort_order) VALUES (?, ?, ?, ?, 'ACTIVE', ?)",
-                                appCode, appName, domainName, "/" + appCode, sort);
-                    }
-                    // Ensure an OAuth resource server entry also exists for each real registered app
-                    Integer rsCnt = jdbc.queryForObject(
-                            "SELECT COUNT(*) FROM tq_oauth_resource_server WHERE code = ? AND deleted = FALSE",
-                            Integer.class, appCode);
-                    if (rsCnt == null || rsCnt == 0) {
-                        jdbc.update(
-                                "INSERT INTO tq_oauth_resource_server (code, name, audience, scopes, status, note) VALUES (?, ?, ?, ?, 'ACTIVE', '自动同步自天枢应用目录')",
-                                appCode, appName + " API", "https://control.stellar.k8s.internal.egon.top/" + appCode + "/api", appCode + ":read, " + appCode + ":write");
-                    }
-                    Map<String, Object> item = new LinkedHashMap<>();
-                    item.put("appCode", appCode);
-                    item.put("appName", appName);
-                    item.put("domainName", domainName);
-                    synced.add(item);
-                    sort += 10;
                 }
             }
         } catch (Exception e) {

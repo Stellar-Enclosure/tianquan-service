@@ -149,13 +149,7 @@ public class JdbcLoginLogGateway implements LoginLogGateway {
             throw TianquanBizException.forbidden("当前账号无权查看登录日志");
         }
 
-        StringBuilder where = new StringBuilder(
-                "FROM tq_login_log l "
-                        + "LEFT JOIN tq_tenant t ON t.id = l.tenant_id "
-                        + "LEFT JOIN tq_user u ON u.id = l.user_id "
-                        + "LEFT JOIN tq_org o ON o.id = l.org_id "
-                        + "WHERE 1=1 "
-        );
+        StringBuilder where = new StringBuilder("FROM tq_login_log l WHERE 1=1 ");
         List<Object> params = new ArrayList<>();
 
         if (!actor.superAdmin()) {
@@ -204,25 +198,53 @@ public class JdbcLoginLogGateway implements LoginLogGateway {
         pageParams.add(pageQuery.offset());
 
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT l.id, l.tenant_id, t.code AS tenant_code, l.user_id, l.staff_id, l.org_id, o.name AS org_name, "
-                        + "l.username, COALESCE(NULLIF(u.display_name, ''), u.real_name, l.username) AS display_name, "
-                        + "l.channel, l.platform, l.client_id, l.client_name, l.ip_address, l.result, l.message, l.login_at "
+                "SELECT l.id, l.tenant_id, l.user_id, l.staff_id, l.org_id, "
+                        + "l.username, l.channel, l.platform, l.client_id, l.client_name, "
+                        + "l.ip_address, l.result, l.message, l.login_at "
                         + where
                         + "ORDER BY l.login_at DESC, l.id DESC LIMIT ? OFFSET ?",
                 pageParams.toArray()
         );
+        Map<Long, String> tenantCodeById = new java.util.HashMap<>();
+        for (Map<String, Object> t : jdbc.queryForList("SELECT id, code FROM tq_tenant")) {
+            tenantCodeById.put(((Number) t.get("id")).longValue(), t.get("code") == null ? null : t.get("code").toString());
+        }
+        Map<Long, String> userDisplayById = new java.util.HashMap<>();
+        for (Map<String, Object> u : jdbc.queryForList("SELECT id, display_name, real_name FROM tq_user")) {
+            String dn = u.get("display_name") == null ? "" : u.get("display_name").toString().trim();
+            String rn = u.get("real_name") == null ? "" : u.get("real_name").toString().trim();
+            String picked = !dn.isEmpty() ? dn : (!rn.isEmpty() ? rn : null);
+            if (picked != null) {
+                userDisplayById.put(((Number) u.get("id")).longValue(), picked);
+            }
+        }
+        Map<String, String> orgNameByTenantAndId = new java.util.HashMap<>();
         List<Map<String, Object>> out = new ArrayList<>(rows.size());
         for (Map<String, Object> r : rows) {
+            Long rowTid = r.get("tenant_id") instanceof Number n ? n.longValue() : null;
+            Long rowUid = r.get("user_id") instanceof Number n ? n.longValue() : null;
+            Long rowOid = r.get("org_id") instanceof Number n ? n.longValue() : null;
+            String orgName = null;
+            if (rowTid != null && rowTid > 0 && rowOid != null && rowOid > 0) {
+                String key = rowTid + ":" + rowOid;
+                if (!orgNameByTenantAndId.containsKey(key)) {
+                    List<String> names = jdbc.queryForList("SELECT name FROM tq_org WHERE tenant_id = ? AND id = ?", String.class, rowTid, rowOid);
+                    orgNameByTenantAndId.put(key, names.isEmpty() ? null : names.getFirst());
+                }
+                orgName = orgNameByTenantAndId.get(key);
+            }
+            String uname = r.get("username") == null ? "" : r.get("username").toString();
+            String displayName = (rowUid != null && userDisplayById.containsKey(rowUid)) ? userDisplayById.get(rowUid) : uname;
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", r.get("id"));
-            item.put("tenantId", r.get("tenant_id"));
-            item.put("tenantCode", r.get("tenant_code"));
-            item.put("userId", r.get("user_id"));
+            item.put("tenantId", rowTid);
+            item.put("tenantCode", rowTid == null ? null : tenantCodeById.get(rowTid));
+            item.put("userId", rowUid);
             item.put("staffId", r.get("staff_id"));
-            item.put("orgId", r.get("org_id"));
-            item.put("orgName", r.get("org_name"));
+            item.put("orgId", rowOid);
+            item.put("orgName", orgName);
             item.put("username", r.get("username"));
-            item.put("displayName", r.get("display_name"));
+            item.put("displayName", displayName);
             item.put("channel", r.get("channel"));
             item.put("platform", r.get("platform"));
             item.put("clientId", r.get("client_id"));

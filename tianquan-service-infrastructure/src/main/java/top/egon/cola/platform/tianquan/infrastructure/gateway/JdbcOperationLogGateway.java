@@ -57,10 +57,7 @@ public class JdbcOperationLogGateway implements OperationLogGateway {
             Long staffId, Long orgId, String action, String result, String summaryQuery,
             TianquanPageQuery pageQuery
     ) {
-        StringBuilder where = new StringBuilder("FROM tq_operation_log l "
-                + "LEFT JOIN tq_tenant t ON t.id = l.tenant_id "
-                + "LEFT JOIN tq_staff s ON s.id = l.staff_id "
-                + "LEFT JOIN tq_org o ON o.id = l.org_id WHERE 1=1 ");
+        StringBuilder where = new StringBuilder("FROM tq_operation_log l WHERE 1=1 ");
         List<Object> params = new ArrayList<>();
         if (!actor.superAdmin()) {
             where.append("AND l.tenant_id = ? ");
@@ -105,27 +102,47 @@ public class JdbcOperationLogGateway implements OperationLogGateway {
         pageParams.add(pageQuery.pageSize());
         pageParams.add(pageQuery.offset());
 
-        String selectSql = "SELECT l.id, l.occurred_at, l.biz, l.tenant_id, t.code AS tenant_code, l.app_code, "
-                + "l.staff_id, s.name AS staff_name, l.org_id, o.name AS org_name, "
-                + "l.action, l.result, l.summary "
+        String selectSql = "SELECT l.id, l.occurred_at, l.biz, l.tenant_id, l.app_code, "
+                + "l.staff_id, l.org_id, l.action, l.result, l.summary "
                 + where
                 + "ORDER BY l.occurred_at DESC, l.id DESC LIMIT ? OFFSET ?";
 
         List<Map<String, Object>> rows = jdbc.queryForList(selectSql, pageParams.toArray());
+        Map<Long, String> tenantCodeById = new java.util.HashMap<>();
+        for (Map<String, Object> t : jdbc.queryForList("SELECT id, code FROM tq_tenant")) {
+            tenantCodeById.put(((Number) t.get("id")).longValue(), t.get("code") == null ? null : t.get("code").toString());
+        }
+        Map<Long, String> staffNameById = new java.util.HashMap<>();
+        for (Map<String, Object> s : jdbc.queryForList("SELECT id, name FROM tq_staff")) {
+            staffNameById.put(((Number) s.get("id")).longValue(), s.get("name") == null ? null : s.get("name").toString());
+        }
+        Map<String, String> orgNameByTenantAndId = new java.util.HashMap<>();
         List<Map<String, Object>> out = new ArrayList<>(rows.size());
         for (Map<String, Object> r : rows) {
+            Long rowTid = r.get("tenant_id") instanceof Number n ? n.longValue() : null;
+            Long rowSid = r.get("staff_id") instanceof Number n ? n.longValue() : null;
+            Long rowOid = r.get("org_id") instanceof Number n ? n.longValue() : null;
+            String orgName = null;
+            if (rowTid != null && rowTid > 0 && rowOid != null && rowOid > 0) {
+                String key = rowTid + ":" + rowOid;
+                if (!orgNameByTenantAndId.containsKey(key)) {
+                    List<String> names = jdbc.queryForList("SELECT name FROM tq_org WHERE tenant_id = ? AND id = ?", String.class, rowTid, rowOid);
+                    orgNameByTenantAndId.put(key, names.isEmpty() ? null : names.getFirst());
+                }
+                orgName = orgNameByTenantAndId.get(key);
+            }
             String rawSummary = json.extractRawJson(r.get("summary"), "{}");
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", r.get("id"));
             item.put("timestamp", JdbcSupport.isoUtc(r.get("occurred_at")));
             item.put("biz", r.get("biz"));
-            item.put("tenantId", r.get("tenant_id"));
-            item.put("tenantCode", r.get("tenant_code"));
+            item.put("tenantId", rowTid);
+            item.put("tenantCode", rowTid == null ? null : tenantCodeById.get(rowTid));
             item.put("appCode", r.get("app_code"));
-            item.put("staffId", r.get("staff_id"));
-            item.put("staffName", r.get("staff_name"));
-            item.put("orgId", r.get("org_id"));
-            item.put("orgName", r.get("org_name"));
+            item.put("staffId", rowSid);
+            item.put("staffName", rowSid == null ? null : staffNameById.get(rowSid));
+            item.put("orgId", rowOid);
+            item.put("orgName", orgName);
             item.put("action", r.get("action"));
             item.put("result", r.get("result"));
             item.put("summary", json.parseMap(rawSummary));

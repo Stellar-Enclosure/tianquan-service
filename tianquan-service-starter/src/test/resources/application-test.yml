@@ -6,6 +6,22 @@ spring:
     driver-class-name: org.h2.Driver
   flyway:
     enabled: false
+  autoconfigure:
+    exclude:
+      - org.redisson.spring.starter.RedissonAutoConfigurationV4
+      - top.egon.cola.component.common.mybatis.autoconfigure.EgonColaMybatisPlusAutoConfiguration
+      - top.egon.cola.component.common.mybatis.autoconfigure.EgonColaShardingAutoConfiguration
+      - com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration
+
+egon:
+  cola:
+    component:
+      cache:
+        enabled: false
+      id:
+        enabled: false
+      mybatis-plus:
+        enabled: false
 
 tianquan:
   flyway:

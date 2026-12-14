@@ -920,16 +920,29 @@ public class JdbcAuthGateway implements AuthGateway {
         int todayOpLogCount = dailyMap.getOrDefault(today.toString(), 0);
 
         // Real staff distribution by organization
-        List<Map<String, Object>> orgStaffStats = new ArrayList<>();
-        for (Map<String, Object> row : jdbc.queryForList(
-                "SELECT o.name, COUNT(s.id) AS cnt FROM tq_org o "
-                        + "LEFT JOIN tq_staff s ON s.org_id = o.id AND s.deleted = FALSE AND s.tenant_id = o.tenant_id "
-                        + "WHERE o.deleted = FALSE AND o.tenant_id = ? GROUP BY o.id, o.name ORDER BY cnt DESC, o.id LIMIT 8",
+        Map<Long, Integer> staffCountByOrg = new HashMap<>();
+        for (Map<String, Object> sc : jdbc.queryForList(
+                "SELECT org_id, COUNT(*) AS cnt FROM tq_staff WHERE deleted = FALSE AND tenant_id = ? AND org_id IS NOT NULL GROUP BY org_id",
                 tid)) {
-            orgStaffStats.add(Map.of(
+            staffCountByOrg.put(((Number) sc.get("org_id")).longValue(), ((Number) sc.get("cnt")).intValue());
+        }
+        List<Map<String, Object>> allOrgStats = new ArrayList<>();
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT id, name FROM tq_org WHERE deleted = FALSE AND tenant_id = ? ORDER BY id", tid)) {
+            long oid = ((Number) row.get("id")).longValue();
+            allOrgStats.add(Map.of(
+                    "id", oid,
                     "name", str(row.get("name")),
-                    "count", ((Number) row.get("cnt")).intValue()
+                    "count", staffCountByOrg.getOrDefault(oid, 0)
             ));
+        }
+        allOrgStats.sort((a, b) -> {
+            int cmp = Integer.compare((Integer) b.get("count"), (Integer) a.get("count"));
+            return cmp != 0 ? cmp : Long.compare((Long) a.get("id"), (Long) b.get("id"));
+        });
+        List<Map<String, Object>> orgStaffStats = new ArrayList<>();
+        for (int i = 0; i < Math.min(8, allOrgStats.size()); i++) {
+            orgStaffStats.add(Map.of("name", allOrgStats.get(i).get("name"), "count", allOrgStats.get(i).get("count")));
         }
 
         Map<String, Object> out = new LinkedHashMap<>();

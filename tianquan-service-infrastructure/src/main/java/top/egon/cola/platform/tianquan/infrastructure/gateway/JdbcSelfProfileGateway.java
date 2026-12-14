@@ -185,17 +185,40 @@ public class JdbcSelfProfileGateway implements SelfProfileGateway {
     private Map<String, Object> loadSelfStaff(ActorContext actor) {
         if (actor.staffId() == null) return null;
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT s.emp_no, s.status, s.hire_date, s.bio, s.extra_dept_ids, "
-                        + "o.name AS org_name, d.name AS dept_name, p.name AS position_name, p.sequence, p.grade, "
+                "SELECT s.emp_no, s.status, s.hire_date, s.bio, s.org_id, s.dept_id, s.position_id, s.extra_dept_ids, "
                         + "s.work_experiences, s.education_experiences, s.resumes "
                         + "FROM tq_staff s "
-                        + "LEFT JOIN tq_org o ON o.id = s.org_id "
-                        + "LEFT JOIN tq_dept d ON d.id = s.dept_id "
-                        + "LEFT JOIN tq_position p ON p.id = s.position_id "
                         + "WHERE s.id = ? AND s.tenant_id = ? AND s.user_id = ? AND s.deleted = FALSE",
                 actor.staffId(), actor.tenantId(), actor.userId());
         if (rows.isEmpty()) return null;
         Map<String, Object> r = rows.getFirst();
+        String orgName = "";
+        if (r.get("org_id") instanceof Number orgNum) {
+            List<String> names = jdbc.queryForList(
+                    "SELECT name FROM tq_org WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
+                    String.class, orgNum.longValue(), actor.tenantId());
+            if (!names.isEmpty()) orgName = str(names.getFirst());
+        }
+        String deptName = "";
+        if (r.get("dept_id") instanceof Number deptNum) {
+            List<String> names = jdbc.queryForList(
+                    "SELECT name FROM tq_dept WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
+                    String.class, deptNum.longValue(), actor.tenantId());
+            if (!names.isEmpty()) deptName = str(names.getFirst());
+        }
+        String positionName = "";
+        String sequence = "";
+        String grade = "";
+        if (r.get("position_id") instanceof Number posNum) {
+            List<Map<String, Object>> posRows = jdbc.queryForList(
+                    "SELECT name, sequence, grade FROM tq_position WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
+                    posNum.longValue(), actor.tenantId());
+            if (!posRows.isEmpty()) {
+                positionName = str(posRows.getFirst().get("name"));
+                sequence = str(posRows.getFirst().get("sequence"));
+                grade = str(posRows.getFirst().get("grade"));
+            }
+        }
         List<Long> extraDeptIds = json.parseLongList(r.get("extra_dept_ids"));
         List<String> extraDeptNames = new ArrayList<>();
         for (Long did : extraDeptIds) {
@@ -210,12 +233,12 @@ public class JdbcSelfProfileGateway implements SelfProfileGateway {
         staff.put("empNo", str(r.get("emp_no")));
         staff.put("status", strOrDefault(r.get("status"), "ACTIVE"));
         staff.put("hireDate", str(r.get("hire_date")));
-        staff.put("orgName", str(r.get("org_name")));
-        staff.put("deptName", str(r.get("dept_name")));
+        staff.put("orgName", orgName);
+        staff.put("deptName", deptName);
         staff.put("extraDepts", extraDeptNames);
-        staff.put("positionName", str(r.get("position_name")));
-        staff.put("sequence", str(r.get("sequence")));
-        staff.put("grade", str(r.get("grade")));
+        staff.put("positionName", positionName);
+        staff.put("sequence", sequence);
+        staff.put("grade", grade);
         staff.put("bio", str(r.get("bio")));
         staff.put("workExperiences", json.parseMapList(r.get("work_experiences")));
         staff.put("educationExperiences", json.parseMapList(r.get("education_experiences")));

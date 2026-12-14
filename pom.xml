@@ -38,6 +38,11 @@
         <dependencies>
             <dependency>
                 <groupId>top.egon</groupId>
+                <artifactId>stellar-enclosure-component-common-mybatis-plus-sharding-jdbc-ext-spring-boot-starter</artifactId>
+                <version>0.0.3</version>
+            </dependency>
+            <dependency>
+                <groupId>top.egon</groupId>
                 <artifactId>tianquan-auth-starter</artifactId>
                 <version>0.1.1</version>
             </dependency>

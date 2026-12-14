@@ -123,7 +123,7 @@ public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGatewa
                 Long.class, actor.tenantId(), userId);
         if (allFavoriteIds.size() > MAX_FAVORITES_PER_USER) {
             for (int i = MAX_FAVORITES_PER_USER; i < allFavoriteIds.size(); i++) {
-                jdbc.update("DELETE FROM tq_user_page_star WHERE id = ?", allFavoriteIds.get(i));
+                jdbc.update("DELETE FROM tq_user_page_star WHERE id = ? AND tenant_id = ?", allFavoriteIds.get(i), actor.tenantId());
             }
         }
         return listFavorites(actor, loadEffectiveSubscribedApps(actor.tenantId()));
@@ -169,7 +169,7 @@ public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGatewa
                 Long.class, actor.tenantId(), userId);
         if (allIds.size() > MAX_RECENTS_PER_USER) {
             for (int i = MAX_RECENTS_PER_USER; i < allIds.size(); i++) {
-                jdbc.update("DELETE FROM tq_user_page_recent WHERE id = ?", allIds.get(i));
+                jdbc.update("DELETE FROM tq_user_page_recent WHERE id = ? AND tenant_id = ?", allIds.get(i), actor.tenantId());
             }
         }
         return listRecents(actor, loadEffectiveSubscribedApps(actor.tenantId()));

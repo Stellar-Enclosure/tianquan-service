@@ -960,17 +960,23 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     @Override
     public List<Map<String, Object>> listOrganizations(ActorContext actor, String name, String code, Long regionId, String status) {
         long tid = actor.tenantId();
+        Map<Long, String> regionNameById = new HashMap<>();
+        for (Map<String, Object> reg : jdbc.queryForList(
+                "SELECT id, name FROM tq_region WHERE deleted = FALSE AND tenant_id = ?", tid)) {
+            regionNameById.put(((Number) reg.get("id")).longValue(), str(reg.get("name")));
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT o.id, o.parent_id, o.region_id, r.name AS region_name, o.code, o.name, o.short_name, o.org_form, o.description, "
+                "SELECT o.id, o.parent_id, o.region_id, o.code, o.name, o.short_name, o.org_form, o.description, "
                         + "o.is_accounting_org, o.accounting_org_type, o.country_code, o.currency_code, o.function_type_codes, "
                         + "o.admin_region_id, o.admin_region_path, o.contact_name, o.contact_phone, o.address, o.postal_code, o.fax, o.email, "
                         + "o.id_type_code, o.registration_no, o.credit_code, o.branch_code, o.duns_code, o.company_name, o.company_type, "
                         + "o.legal_rep, o.registered_address, o.established_date, o.business_term_end, o.industry_code, o.business_scope, "
                         + "o.taxpayer_id, o.company_phone, o.bank_name, o.bank_account, o.taxpayer_type, o.status "
-                        + "FROM tq_org o LEFT JOIN tq_region r ON r.id = o.region_id WHERE o.deleted = FALSE AND o.tenant_id = ? ORDER BY o.id", tid)) {
+                        + "FROM tq_org o WHERE o.deleted = FALSE AND o.tenant_id = ? ORDER BY o.id", tid)) {
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("status"), status)) continue;
-            if (regionId != null && !regionId.equals(toLong(r.get("region_id")))) continue;
+            Long rowRegionId = toLong(r.get("region_id"));
+            if (regionId != null && !regionId.equals(rowRegionId)) continue;
             List<String> fnCodes = json.parseStringList(r.get("function_type_codes"));
             List<Long> arPath = json.parseLongList(r.get("admin_region_path"));
             Long adminRegionId = toLong(r.get("admin_region_id"));
@@ -979,8 +985,8 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", r.get("id"));
             m.put("parentId", r.get("parent_id"));
-            m.put("regionId", r.get("region_id"));
-            m.put("regionName", r.get("region_name"));
+            m.put("regionId", rowRegionId);
+            m.put("regionName", rowRegionId == null ? null : regionNameById.get(rowRegionId));
             // 1. Basic info
             m.put("code", str(r.get("code")));
             m.put("name", str(r.get("name")));
@@ -1145,16 +1151,28 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public List<Map<String, Object>> listDepartments(ActorContext actor, Long orgId, String name, String code, String status) {
+        long tid = actor.tenantId();
+        Map<Long, String> orgNameById = new HashMap<>();
+        for (Map<String, Object> o : jdbc.queryForList(
+                "SELECT id, name FROM tq_org WHERE tenant_id = ?", tid)) {
+            orgNameById.put(((Number) o.get("id")).longValue(), str(o.get("name")));
+        }
+        Map<Long, String> staffNameById = new HashMap<>();
+        for (Map<String, Object> s : jdbc.queryForList(
+                "SELECT id, name FROM tq_staff WHERE tenant_id = ?", tid)) {
+            staffNameById.put(((Number) s.get("id")).longValue(), str(s.get("name")));
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT d.id, d.org_id, o.name AS org_name, d.parent_id, d.code, d.name, d.manager_staff_id, s.name AS manager_name, d.status "
-                        + "FROM tq_dept d LEFT JOIN tq_org o ON o.id = d.org_id LEFT JOIN tq_staff s ON s.id = d.manager_staff_id "
-                        + "WHERE d.deleted = FALSE AND d.tenant_id = ? ORDER BY d.org_id, d.id", actor.tenantId())) {
-            if (orgId != null && !orgId.equals(toLong(r.get("org_id")))) continue;
+                "SELECT d.id, d.org_id, d.parent_id, d.code, d.name, d.manager_staff_id, d.status "
+                        + "FROM tq_dept d WHERE d.deleted = FALSE AND d.tenant_id = ? ORDER BY d.org_id, d.id", tid)) {
+            Long rowOrgId = toLong(r.get("org_id"));
+            if (orgId != null && !orgId.equals(rowOrgId)) continue;
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("status"), status)) continue;
+            Long managerId = toLong(r.get("manager_staff_id"));
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", r.get("id")); m.put("orgId", r.get("org_id")); m.put("orgName", r.get("org_name")); m.put("parentId", r.get("parent_id"));
-            m.put("code", r.get("code")); m.put("name", r.get("name")); m.put("managerStaffId", r.get("manager_staff_id")); m.put("managerName", r.get("manager_name")); m.put("status", r.get("status"));
+            m.put("id", r.get("id")); m.put("orgId", rowOrgId); m.put("orgName", rowOrgId == null ? null : orgNameById.get(rowOrgId)); m.put("parentId", r.get("parent_id"));
+            m.put("code", r.get("code")); m.put("name", r.get("name")); m.put("managerStaffId", managerId); m.put("managerName", managerId == null ? null : staffNameById.get(managerId)); m.put("status", r.get("status"));
             out.add(m);
         }
         return out;
@@ -1197,17 +1215,29 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public List<Map<String, Object>> listPositions(ActorContext actor, Long deptId, String name, String code, String sequence, String status) {
+        long tid = actor.tenantId();
+        Map<Long, String> deptNameById = new HashMap<>();
+        for (Map<String, Object> d : jdbc.queryForList(
+                "SELECT id, name FROM tq_dept WHERE tenant_id = ?", tid)) {
+            deptNameById.put(((Number) d.get("id")).longValue(), str(d.get("name")));
+        }
+        Map<Long, Long> activeStaffCountByPos = new HashMap<>();
+        for (Map<String, Object> sc : jdbc.queryForList(
+                "SELECT position_id, COUNT(*) AS cnt FROM tq_staff WHERE deleted = FALSE AND status = 'ACTIVE' AND tenant_id = ? AND position_id IS NOT NULL GROUP BY position_id", tid)) {
+            activeStaffCountByPos.put(((Number) sc.get("position_id")).longValue(), ((Number) sc.get("cnt")).longValue());
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT p.id, p.dept_id, d.name AS dept_name, p.code, p.name, p.sequence, p.grade, p.status, "
-                        + "(SELECT COUNT(*) FROM tq_staff s WHERE s.deleted = FALSE AND s.status = 'ACTIVE' AND s.position_id = p.id) AS active_staff_count "
-                        + "FROM tq_position p LEFT JOIN tq_dept d ON d.id = p.dept_id WHERE p.deleted = FALSE AND p.tenant_id = ? ORDER BY p.id", actor.tenantId())) {
-            if (deptId != null && !deptId.equals(toLong(r.get("dept_id")))) continue;
+                "SELECT p.id, p.dept_id, p.code, p.name, p.sequence, p.grade, p.status "
+                        + "FROM tq_position p WHERE p.deleted = FALSE AND p.tenant_id = ? ORDER BY p.id", tid)) {
+            Long rowDeptId = toLong(r.get("dept_id"));
+            if (deptId != null && !deptId.equals(rowDeptId)) continue;
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("sequence"), sequence) || !matchesExact(r.get("status"), status)) continue;
+            long posId = ((Number) r.get("id")).longValue();
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", r.get("id")); m.put("deptId", r.get("dept_id")); m.put("deptName", r.get("dept_name")); m.put("code", r.get("code"));
+            m.put("id", posId); m.put("deptId", rowDeptId); m.put("deptName", rowDeptId == null ? null : deptNameById.get(rowDeptId)); m.put("code", r.get("code"));
             m.put("name", r.get("name")); m.put("sequence", r.get("sequence")); m.put("grade", r.get("grade"));
-            m.put("status", r.get("status")); m.put("activeStaffCount", r.get("active_staff_count"));
+            m.put("status", r.get("status")); m.put("activeStaffCount", activeStaffCountByPos.getOrDefault(posId, 0L));
             out.add(m);
         }
         return out;
@@ -1328,29 +1358,44 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public List<Map<String, Object>> listStaffs(ActorContext actor, Long orgId, Long deptId, String empNo, String name, String status) {
+        long tid = actor.tenantId();
         Map<Long, List<Map<String, Object>>> rolesByStaff = new HashMap<>();
         for (Map<String, Object> sr : jdbc.queryForList(
-                "SELECT sr.staff_id, r.id AS role_id, r.code, r.name FROM tq_staff_role sr JOIN tq_role r ON r.id = sr.role_id WHERE sr.tenant_id = ? AND r.deleted = FALSE ORDER BY r.id", actor.tenantId())) {
+                "SELECT sr.staff_id, r.id AS role_id, r.code, r.name FROM tq_staff_role sr JOIN tq_role r ON r.id = sr.role_id WHERE sr.tenant_id = ? AND r.deleted = FALSE ORDER BY r.id", tid)) {
             rolesByStaff.computeIfAbsent(((Number) sr.get("staff_id")).longValue(), k -> new ArrayList<>())
                     .add(Map.of("id", sr.get("role_id"), "code", sr.get("code"), "name", sr.get("name")));
         }
+        Map<Long, String> orgNameById = new HashMap<>();
+        for (Map<String, Object> o : jdbc.queryForList("SELECT id, name FROM tq_org WHERE tenant_id = ?", tid)) {
+            orgNameById.put(((Number) o.get("id")).longValue(), str(o.get("name")));
+        }
+        Map<Long, String> deptNameById = new HashMap<>();
+        for (Map<String, Object> d : jdbc.queryForList("SELECT id, name FROM tq_dept WHERE tenant_id = ?", tid)) {
+            deptNameById.put(((Number) d.get("id")).longValue(), str(d.get("name")));
+        }
+        Map<Long, String> posNameById = new HashMap<>();
+        for (Map<String, Object> p : jdbc.queryForList("SELECT id, name FROM tq_position WHERE tenant_id = ?", tid)) {
+            posNameById.put(((Number) p.get("id")).longValue(), str(p.get("name")));
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT s.id, s.user_id, u.username, s.emp_no, s.name, s.org_id, o.name AS org_name, s.dept_id, d.name AS dept_name, "
-                        + "s.extra_dept_ids, s.position_id, p.name AS position_name, s.extra_position_ids, s.hire_date, s.leave_date, "
+                "SELECT s.id, s.user_id, u.username, s.emp_no, s.name, s.org_id, s.dept_id, "
+                        + "s.extra_dept_ids, s.position_id, s.extra_position_ids, s.hire_date, s.leave_date, "
                         + "s.bio, s.work_experiences, s.education_experiences, s.resumes, s.status "
-                        + "FROM tq_staff s LEFT JOIN tq_user u ON u.id = s.user_id LEFT JOIN tq_org o ON o.id = s.org_id "
-                        + "LEFT JOIN tq_dept d ON d.id = s.dept_id LEFT JOIN tq_position p ON p.id = s.position_id "
-                        + "WHERE s.deleted = FALSE AND s.tenant_id = ? ORDER BY s.id", actor.tenantId())) {
-            if (orgId != null && !orgId.equals(toLong(r.get("org_id")))) continue;
-            if (deptId != null && !deptId.equals(toLong(r.get("dept_id")))) continue;
+                        + "FROM tq_staff s LEFT JOIN tq_user u ON u.id = s.user_id "
+                        + "WHERE s.deleted = FALSE AND s.tenant_id = ? ORDER BY s.id", tid)) {
+            Long rowOrgId = toLong(r.get("org_id"));
+            Long rowDeptId = toLong(r.get("dept_id"));
+            Long rowPosId = toLong(r.get("position_id"));
+            if (orgId != null && !orgId.equals(rowOrgId)) continue;
+            if (deptId != null && !deptId.equals(rowDeptId)) continue;
             if (!matches(r.get("emp_no"), empNo) || !matches(r.get("name"), name) || !matchesExact(r.get("status"), status)) continue;
             long sid = ((Number) r.get("id")).longValue();
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", sid); m.put("userId", r.get("user_id")); m.put("username", r.get("username")); m.put("empNo", r.get("emp_no"));
-            m.put("name", r.get("name")); m.put("orgId", r.get("org_id")); m.put("orgName", r.get("org_name")); m.put("deptId", r.get("dept_id"));
-            m.put("deptName", r.get("dept_name")); m.put("extraDeptIds", json.parseLongList(r.get("extra_dept_ids")));
-            m.put("positionId", r.get("position_id")); m.put("positionName", r.get("position_name")); m.put("extraPositionIds", json.parseLongList(r.get("extra_position_ids")));
+            m.put("name", r.get("name")); m.put("orgId", rowOrgId); m.put("orgName", rowOrgId == null ? null : orgNameById.get(rowOrgId)); m.put("deptId", rowDeptId);
+            m.put("deptName", rowDeptId == null ? null : deptNameById.get(rowDeptId)); m.put("extraDeptIds", json.parseLongList(r.get("extra_dept_ids")));
+            m.put("positionId", rowPosId); m.put("positionName", rowPosId == null ? null : posNameById.get(rowPosId)); m.put("extraPositionIds", json.parseLongList(r.get("extra_position_ids")));
             m.put("hireDate", r.get("hire_date")); m.put("leaveDate", r.get("leave_date")); m.put("bio", r.get("bio"));
             m.put("workExperiences", json.parseMapList(r.get("work_experiences"))); m.put("educationExperiences", json.parseMapList(r.get("education_experiences")));
             m.put("resumes", json.parseMapList(r.get("resumes"))); m.put("status", r.get("status")); m.put("roles", rolesByStaff.getOrDefault(sid, List.of()));

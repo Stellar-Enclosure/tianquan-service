@@ -27,13 +27,90 @@ spring:
     driver-class-name: ${SPRING_DATASOURCE_DRIVER:org.postgresql.Driver}
   flyway:
     enabled: false
+  autoconfigure:
+    exclude:
+      - org.redisson.spring.starter.RedissonAutoConfigurationV4
   http:
     converters:
       preferred-json-mapper: jackson2
 
+egon:
+  cola:
+    component:
+      cache:
+        enabled: false
+      id:
+        enabled: false
+      mybatis-plus:
+        enabled: true
+        ddl:
+          enabled: false
+        sharding:
+          enabled: true
+          mode: SHARDING
+          config-style: STRATEGY
+          transaction-default-type: LOCAL
+          data-sources:
+            - name: tianquan_single
+              logical-name: tianquan_single
+              role: PRIMARY
+              driver-class-name: org.postgresql.Driver
+              jdbc-url: ${TIANQUAN_SINGLE_JDBC_URL:${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tianquan_single?stringtype=unspecified}}
+              username: ${TIANQUAN_SINGLE_DB_USERNAME:${SPRING_DATASOURCE_USERNAME:tianquan}}
+              password: ${TIANQUAN_SINGLE_DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:tianquan}}
+            - name: tianquan_0
+              logical-name: tianquan_0
+              role: PRIMARY
+              driver-class-name: org.postgresql.Driver
+              jdbc-url: ${TIANQUAN_SHARD_0_JDBC_URL:${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tianquan_shard_0?stringtype=unspecified}}
+              username: ${TIANQUAN_SHARD_0_DB_USERNAME:${SPRING_DATASOURCE_USERNAME:tianquan}}
+              password: ${TIANQUAN_SHARD_0_DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:tianquan}}
+            - name: tianquan_1
+              logical-name: tianquan_1
+              role: PRIMARY
+              driver-class-name: org.postgresql.Driver
+              jdbc-url: ${TIANQUAN_SHARD_1_JDBC_URL:${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/tianquan_shard_1?stringtype=unspecified}}
+              username: ${TIANQUAN_SHARD_1_DB_USERNAME:${SPRING_DATASOURCE_USERNAME:tianquan}}
+              password: ${TIANQUAN_SHARD_1_DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:tianquan}}
+          tables:
+            flyway_schema_history_tianquan: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_tenant: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_user: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_app: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_resource_menu: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_resource_action: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_resource_field: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_role: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_role_group: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_role_menu_grant: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_role_action_grant: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_role_field_grant: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_role_inheritance: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_role_mutex: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_oauth_client: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_oauth_client_grant: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_oauth_resource_server: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_signing_key: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_device_session: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_tenant_app_subscription: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_staff: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_staff_role: { type: SINGLE, data-source: tianquan_single, schema: public }
+            tq_org: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_dept: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_position: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_emp_no_rule: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_region: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_region_level: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_announcement: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_login_log: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_operation_log: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_tenant_bootstrap_event: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_user_page_star: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+            tq_user_page_recent: { type: STANDARD_TENANT_ID, shard-groups: [tianquan_0, tianquan_1], tables-per-group: "${TIANQUAN_SHARDING_TABLES_PER_GROUP:4}" }
+
 tianquan:
   flyway:
-    enabled: ${TIANQUAN_FLYWAY_ENABLED:true}
+    enabled: ${TIANQUAN_FLYWAY_ENABLED:false}
   s3:
     enabled: ${TIANQUAN_S3_ENABLED:false}
     endpoint: ${TIANQUAN_S3_ENDPOINT:https://s3.svc.internal.egon.top}
