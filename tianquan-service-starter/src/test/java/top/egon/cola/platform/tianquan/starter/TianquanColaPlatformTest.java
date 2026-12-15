@@ -783,7 +783,7 @@ class TianquanColaPlatformTest {
         assertThat(tianxuanApp.get("appName")).isEqualTo("天璇 · 云原生运维与运行治理");
         List<Map<String, Object>> tianxuanPages = (List<Map<String, Object>>) tianxuanApp.get("pages");
         assertThat(tianxuanPages.stream().map(p -> String.valueOf(p.get("groupLabel"))).distinct())
-                .contains("运行概览", "动态线程池", "Kubernetes 运行控制台", "动态配置与实例治理");
+                .contains("运行概览", "运维面板汇总", "动态线程池", "Kubernetes 运行控制台", "动态配置与实例治理");
 
         // 2. Organization 6-section creation + accounting org validation
         mockMvc.perform(post("/api/v1/tianquan/organizations")

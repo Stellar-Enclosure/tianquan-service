@@ -144,9 +144,6 @@ public class JdbcWorkspacePreferenceGateway implements WorkspacePreferenceGatewa
     public List<Map<String, Object>> recordRecent(ActorContext actor, Map<String, Object> body) {
         long userId = requireUserId(actor);
         String pageUrl = normalizePageUrl(requireText(body, "pageUrl", "页面路径不能为空"));
-        if (pageUrl.endsWith("/workbench")) {
-            return listRecents(actor, loadEffectiveSubscribedApps(actor.tenantId()));
-        }
         String appCode = resolveAppCode(str(body.get("appCode")), pageUrl);
         String pageTitle = requireText(body, "pageTitle", "页面标题不能为空");
         String pageCode = str(body.get("pageCode"));

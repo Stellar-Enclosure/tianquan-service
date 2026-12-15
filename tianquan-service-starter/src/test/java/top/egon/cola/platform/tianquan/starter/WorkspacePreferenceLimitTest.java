@@ -101,4 +101,45 @@ class WorkspacePreferenceLimitTest {
             jdbc.update("DELETE FROM tq_user_page_recent WHERE tenant_id = (SELECT id FROM tq_tenant WHERE code = 'test1')");
         }
     }
+
+    @Test
+    void shouldAllowStarringAndRecordingWorkbenchUrls() throws Exception {
+        String token = loginAsTenant1Admin();
+        jdbc.update("DELETE FROM tq_user_page_star WHERE tenant_id = (SELECT id FROM tq_tenant WHERE code = 'test1')");
+        jdbc.update("DELETE FROM tq_user_page_recent WHERE tenant_id = (SELECT id FROM tq_tenant WHERE code = 'test1')");
+
+        try {
+            mockMvc.perform(post("/api/v1/tianquan/me/favorites")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(Map.of(
+                                    "pageUrl", "/xingyuan/tianquan/workbench",
+                                    "appCode", "tianquan",
+                                    "pageCode", "tianquan.workbench",
+                                    "pageTitle", "天权",
+                                    "groupLabel", "应用工作台"
+                            ))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].pageUrl").value("/xingyuan/tianquan/workbench"));
+
+            mockMvc.perform(post("/api/v1/tianquan/me/recents")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(Map.of(
+                                    "pageUrl", "/xingyuan/tianquan/workbench",
+                                    "appCode", "tianquan",
+                                    "pageCode", "tianquan.workbench",
+                                    "pageTitle", "天权",
+                                    "groupLabel", "应用工作台"
+                            ))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.length()").value(1))
+                    .andExpect(jsonPath("$.data[0].pageUrl").value("/xingyuan/tianquan/workbench"))
+                    .andExpect(jsonPath("$.data[0].pageTitle").value("天权"));
+        } finally {
+            jdbc.update("DELETE FROM tq_user_page_star WHERE tenant_id = (SELECT id FROM tq_tenant WHERE code = 'test1')");
+            jdbc.update("DELETE FROM tq_user_page_recent WHERE tenant_id = (SELECT id FROM tq_tenant WHERE code = 'test1')");
+        }
+    }
 }
