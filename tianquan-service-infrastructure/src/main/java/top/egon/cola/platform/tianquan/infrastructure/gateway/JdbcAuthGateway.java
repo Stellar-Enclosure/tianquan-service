@@ -156,6 +156,11 @@ public class JdbcAuthGateway implements AuthGateway {
         }
 
         boolean isSuper = isSuperAdminUser(userId);
+        if (!isSuper && staffId == null) {
+            loginLog.record(tenantId, userId, null, null, username.trim(), effChannel, effPlatform,
+                    "stellar-portal-web", "星垣统一门户 (Portal)", effIp, "FAILED", "当前账号未在该企业租户任职");
+            throw TianquanBizException.forbidden("当前账号未在该企业租户任职，仅在职企业职员可登录门户工作台");
+        }
         List<String> effectiveApps = loadEffectiveSubscribedApps(tenantId);
         if (!isSuper && !effectiveApps.contains("tianquan")) {
             loginLog.record(tenantId, userId, staffId, orgId, username.trim(), effChannel, effPlatform,

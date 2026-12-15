@@ -30,13 +30,17 @@ public class JdbcTianshuCatalogGateway implements TianshuCatalogGateway {
 
     private static final Logger log = LoggerFactory.getLogger(JdbcTianshuCatalogGateway.class);
     private static final Set<String> RETIRED_APPS = Set.of("tianquan-jianshen", "tianquan-shoubing", "tenant-ingress");
+    private static final Set<String> TIANSHI_APPS = Set.of("zongren", "bodu", "liesi");
     private static final Map<String, String> FRIENDLY_NAMES = Map.of(
             "tianquan", "天权 · 身份与权限治理",
             "tianshu",  "天枢 · 元数据与智能体配置",
             "yuheng",   "玉衡 · API 网关",
             "yaoguang", "瑶光 · 知识库与 Wiki",
             "tianji",   "天机 · 流程编排",
-            "tianxuan", "天璇 · 云原生运维与运行治理"
+            "tianxuan", "天璇 · 云原生运维与运行治理",
+            "zongren",  "宗人 · C 端用户与认证中心",
+            "bodu",     "帛度 · 会员与权益配额中心",
+            "liesi",    "列肆 · 活动与营销中心"
     );
 
     private final JdbcTemplate jdbc;
@@ -120,6 +124,9 @@ public class JdbcTianshuCatalogGateway implements TianshuCatalogGateway {
                                 String rawName = rs.getString("app_name");
                                 String appName = FRIENDLY_NAMES.getOrDefault(appCode, (rawName == null || rawName.isBlank()) ? appCode : rawName);
                                 String domainName = rs.getString("domain_name");
+                                if (TIANSHI_APPS.contains(appCode) && (domainName == null || domainName.isBlank() || "ziwei".equalsIgnoreCase(domainName))) {
+                                    domainName = "tianshi";
+                                }
                                 int updated = jdbc.update(
                                         "UPDATE tq_app SET app_name = ?, domain_name = ?, status = 'ACTIVE' WHERE app_code = ?",
                                         appName, domainName, appCode);

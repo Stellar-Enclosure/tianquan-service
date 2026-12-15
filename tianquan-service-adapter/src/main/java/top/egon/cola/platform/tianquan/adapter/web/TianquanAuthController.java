@@ -40,7 +40,8 @@ public class TianquanAuthController {
     public static final String REFRESH_COOKIE_NAME = "tq_rt";
     public static final String CSRF_HEADER = "X-Tianquan-Requested-By";
 
-    private static final List<String> PORTAL_APPS = List.of("tianquan", "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan");
+    private static final List<String> PORTAL_APPS = List.of(
+            "tianquan", "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan", "zongren", "bodu", "liesi");
 
     private final AuthApplicationService authService;
     private final OAuthSecurityApplicationService securityService;

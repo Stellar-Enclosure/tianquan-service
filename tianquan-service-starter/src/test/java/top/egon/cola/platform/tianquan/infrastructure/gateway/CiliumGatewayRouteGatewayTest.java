@@ -57,6 +57,27 @@ class CiliumGatewayRouteGatewayTest {
         assertEquals("tianji.test.stellar.k8s.internal.egon.top", rewriteHostname(agentFallbackRule));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void tianshiRoutesIncludeZongrenOAuthAndBoduLiesiBackends() {
+        Map<String, Object> zrRoute = gateway.buildAppRoute("control", "zongren", "control.stellar.k8s.internal.egon.top");
+        List<Map<String, Object>> zrRules = (List<Map<String, Object>>) ((Map<String, Object>) zrRoute.get("spec")).get("rules");
+        assertEquals("zongren-service", backendName(findRuleByPrefix(zrRules, "/zongren/api")));
+        assertEquals("zongren-service", backendName(findRuleByPrefix(zrRules, "/zongren/oauth2")));
+        assertEquals("zongren-service", backendName(findRuleByPrefix(zrRules, "/zongren/.well-known")));
+        assertEquals("zongren-web-path", backendName(findRuleByPrefix(zrRules, "/zongren")));
+
+        Map<String, Object> bdRoute = gateway.buildAppRoute("control", "bodu", "control.stellar.k8s.internal.egon.top");
+        List<Map<String, Object>> bdRules = (List<Map<String, Object>>) ((Map<String, Object>) bdRoute.get("spec")).get("rules");
+        assertEquals("bodu-service", backendName(findRuleByPrefix(bdRules, "/bodu/api")));
+        assertEquals("bodu-web-path", backendName(findRuleByPrefix(bdRules, "/bodu")));
+
+        Map<String, Object> lsRoute = gateway.buildAppRoute("control", "liesi", "control.stellar.k8s.internal.egon.top");
+        List<Map<String, Object>> lsRules = (List<Map<String, Object>>) ((Map<String, Object>) lsRoute.get("spec")).get("rules");
+        assertEquals("liesi-service", backendName(findRuleByPrefix(lsRules, "/liesi/api")));
+        assertEquals("liesi-web-path", backendName(findRuleByPrefix(lsRules, "/liesi")));
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> findRuleByPrefix(List<Map<String, Object>> rules, String prefix) {
         return rules.stream()

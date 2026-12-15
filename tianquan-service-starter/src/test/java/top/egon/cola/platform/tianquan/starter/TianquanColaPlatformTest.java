@@ -70,7 +70,8 @@ class TianquanColaPlatformTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> apps = (List<Map<String, Object>>) appsRoot.get("data");
         List<String> appCodes = apps.stream().map(a -> String.valueOf(a.get("appCode"))).toList();
-        assertThat(appCodes).containsExactlyInAnyOrder("tianquan", "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan");
+        assertThat(appCodes).containsExactlyInAnyOrder(
+                "tianquan", "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan", "zongren", "bodu", "liesi");
         assertThat(appCodes).doesNotContain("hr", "expense", "crm");
 
         // List online sessions and kick ONLY the APP session
@@ -315,22 +316,22 @@ class TianquanColaPlatformTest {
                 .andExpect(jsonPath("$.data.records.length()").value(5))
                 .andExpect(jsonPath("$.data.page.hasNext").value(true));
 
-        // 3. /oauth/clients/page (13 seeded clients: 7 web + 6 M2M) & /oauth/resource-servers/page (6 seeded servers)
+        // 3. /oauth/clients/page (19 seeded clients: 10 web + 9 M2M) & /oauth/resource-servers/page (9 seeded servers)
         mockMvc.perform(get("/api/v1/tianquan/oauth/clients/page")
                         .param("pageNo", "1")
                         .param("pageSize", "4")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records.length()").value(4))
-                .andExpect(jsonPath("$.data.page.total").value(13))
-                .andExpect(jsonPath("$.data.page.pages").value(4));
+                .andExpect(jsonPath("$.data.page.total").value(19))
+                .andExpect(jsonPath("$.data.page.pages").value(5));
 
         mockMvc.perform(get("/api/v1/tianquan/oauth/resource-servers/page")
                         .param("pageNo", "1")
                         .param("pageSize", "10")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.page.total").value(6))
+                .andExpect(jsonPath("$.data.page.total").value(9))
                 .andExpect(jsonPath("$.data.page.hasNext").value(false));
 
         // 4. /operation-logs/page with SQL COUNT(*) + JSON summaryQuery filter
@@ -1157,5 +1158,91 @@ class TianquanColaPlatformTest {
                         .param("grant_type", "client_credentials"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value("invalid_client"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRegisterTianshiAppsAndEnforceTenantUserIsolationAndStaffLoginBoundary() throws Exception {
+        String controlToken = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "Tianshi Catalog Test");
+        String t1Token = loginAndGetToken("test1", "tenant-admin", "Tenant@2026", "BROWSER", "Tenant1 Boundary Test");
+
+        // 1. Control subscribes to tianshi apps (zongren, bodu, liesi) with bizCode=tianshi
+        MvcResult meRes = mockMvc.perform(get("/api/v1/tianquan/me/permissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + controlToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        Map<String, Object> meData = (Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                meRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        List<Map<String, Object>> catalog = (List<Map<String, Object>>) meData.get("subscribedAppCatalog");
+        assertThat(catalog)
+                .filteredOn(a -> "tianshi".equals(a.get("bizCode")))
+                .extracting(a -> String.valueOf(a.get("appCode")))
+                .containsExactly("zongren", "bodu", "liesi");
+
+        // 2. Portal config.js exposes zongren, bodu, liesi workbenches
+        MvcResult cfgRes = mockMvc.perform(get("/api/v1/tianquan/portal/config.js")
+                        .header("X-Forwarded-Host", "control.stellar.k8s.internal.egon.top"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(cfgRes.getResponse().getContentAsString())
+                .contains("https://control.stellar.k8s.internal.egon.top/zongren/")
+                .contains("https://control.stellar.k8s.internal.egon.top/bodu/")
+                .contains("https://control.stellar.k8s.internal.egon.top/liesi/");
+
+        // 3. Non-superAdmin tenant1 only sees its own tenant users (not stellar-tester or tenant2-admin)
+        MvcResult t1UsersRes = mockMvc.perform(get("/api/v1/tianquan/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token))
+                .andExpect(status().isOk())
+                .andReturn();
+        List<Map<String, Object>> t1Users = (List<Map<String, Object>>) mapper.<Map<String, Object>>readValue(
+                t1UsersRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        List<String> t1Usernames = t1Users.stream().map(u -> String.valueOf(u.get("username"))).toList();
+        assertThat(t1Usernames).contains("tenant-admin").doesNotContain("stellar-tester", "tenant2-admin");
+
+        // 4. Tenant1 admin cannot modify or disable tenant2-admin (id=1004)
+        mockMvc.perform(patch("/api/v1/tianquan/users/1004/status")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DISABLED\",\"reason\":\"cross-tenant attempt\"}"))
+                .andExpect(status().isForbidden());
+
+        // 5. A newly created natural-person user without a staff record in test1 is visible to test1 creator for binding,
+        //    but CANNOT log into test1 Portal until bound as an active tq_staff!
+        MvcResult createUserRes = mockMvc.perform(post("/api/v1/tianquan/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "username", "t1-pending-candidate",
+                                "realName", "待入职候选人",
+                                "password", "Candidate@2026"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        Map<String, Object> createdUser = (Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                createUserRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        long candidateUserId = ((Number) createdUser.get("id")).longValue();
+
+        mockMvc.perform(post("/api/v1/tianquan/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "tenantCode", "test1",
+                                "username", "t1-pending-candidate",
+                                "password", "Candidate@2026"
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // Once bound as an active tq_staff in test1, login succeeds
+        mockMvc.perform(post("/api/v1/tianquan/staffs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "userId", candidateUserId,
+                                "name", "待入职候选人",
+                                "orgId", 201,
+                                "deptId", 201
+                        ))))
+                .andExpect(status().isOk());
+
+        loginAndGetToken("test1", "t1-pending-candidate", "Candidate@2026", "BROWSER", "Candidate Browser");
     }
 }

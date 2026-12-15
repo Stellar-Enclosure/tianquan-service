@@ -41,8 +41,10 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
 
     private static final String SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token";
     private static final String SA_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
-    private static final List<String> OPTIONAL_APPS = List.of("tianshu", "yuheng", "yaoguang", "tianji", "tianxuan");
-    private static final List<String> ALL_ROUTE_SUFFIXES = List.of("entry", "portal", "tianquan", "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan");
+    private static final List<String> OPTIONAL_APPS = List.of(
+            "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan", "zongren", "bodu", "liesi");
+    private static final List<String> ALL_ROUTE_SUFFIXES = List.of(
+            "entry", "portal", "tianquan", "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan", "zongren", "bodu", "liesi");
 
     private final boolean enabled;
     private final String namespace;
@@ -345,6 +347,23 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
                     redirectRule("/tianxuan", "/tianxuan/"),
                     prefixRewriteRule("/tianxuan/api", "/api", "tianxuan-service", 8080),
                     prefixRewriteRule("/tianxuan", "/", "tianxuan-web-path", 8080)
+            ));
+            case "zongren" -> routeEnvelope(tenantCode + "-zongren", tenantCode, domain, List.of(
+                    redirectRule("/zongren", "/zongren/"),
+                    prefixRewriteRule("/zongren/api", "/api", "zongren-service", 8080),
+                    prefixRewriteRule("/zongren/oauth2", "/oauth2", "zongren-service", 8080),
+                    prefixRewriteRule("/zongren/.well-known", "/.well-known", "zongren-service", 8080),
+                    prefixRewriteRule("/zongren", "/", "zongren-web-path", 8080)
+            ));
+            case "bodu" -> routeEnvelope(tenantCode + "-bodu", tenantCode, domain, List.of(
+                    redirectRule("/bodu", "/bodu/"),
+                    prefixRewriteRule("/bodu/api", "/api", "bodu-service", 8080),
+                    prefixRewriteRule("/bodu", "/", "bodu-web-path", 8080)
+            ));
+            case "liesi" -> routeEnvelope(tenantCode + "-liesi", tenantCode, domain, List.of(
+                    redirectRule("/liesi", "/liesi/"),
+                    prefixRewriteRule("/liesi/api", "/api", "liesi-service", 8080),
+                    prefixRewriteRule("/liesi", "/", "liesi-web-path", 8080)
             ));
             default -> throw new IllegalArgumentException("Unsupported app route: " + appCode);
         };

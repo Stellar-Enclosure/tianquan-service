@@ -1289,8 +1289,13 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public List<Map<String, Object>> listUsers(ActorContext actor, String username, String realName, String mobile, String email, String status) {
+        Set<Long> tenantStaffUserIds = actor.superAdmin() ? Set.of() : loadTenantAssociatedStaffUserIds(actor.tenantId());
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Map<String, Object> r : jdbc.queryForList("SELECT id, username, real_name, avatar_url, gender, ethnicity, email, mobile, identity_docs, bank_cards, status FROM tq_user WHERE deleted = FALSE ORDER BY id")) {
+        for (Map<String, Object> r : jdbc.queryForList("SELECT id, username, real_name, avatar_url, gender, ethnicity, email, mobile, identity_docs, bank_cards, status, create_user FROM tq_user WHERE deleted = FALSE ORDER BY id")) {
+            long uid = ((Number) r.get("id")).longValue();
+            if (!actor.superAdmin() && !isUserVisibleToTenant(actor, uid, toLong(r.get("create_user")), tenantStaffUserIds)) {
+                continue;
+            }
             if (!matches(r.get("username"), username) || !matches(r.get("real_name"), realName)
                     || !matches(r.get("mobile"), mobile) || !matches(r.get("email"), email) || !matchesExact(r.get("status"), status)) continue;
             Map<String, Object> m = new LinkedHashMap<>();
@@ -1302,6 +1307,38 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
             out.add(m);
         }
         return out;
+    }
+
+    private Set<Long> loadTenantAssociatedStaffUserIds(long tenantId) {
+        Set<Long> ids = new LinkedHashSet<>();
+        for (Map<String, Object> r : jdbc.queryForList("SELECT DISTINCT user_id FROM tq_staff WHERE deleted = FALSE AND tenant_id = ?", tenantId)) {
+            Long uid = toLong(r.get("user_id"));
+            if (uid != null) {
+                ids.add(uid);
+            }
+        }
+        return ids;
+    }
+
+    private boolean isUserVisibleToTenant(ActorContext actor, long userId, Long createUser, Set<Long> tenantStaffUserIds) {
+        if (Objects.equals(actor.userId(), userId) || tenantStaffUserIds.contains(userId)) {
+            return true;
+        }
+        return createUser != null && (Objects.equals(actor.userId(), createUser) || tenantStaffUserIds.contains(createUser));
+    }
+
+    private void assertTenantCanManageUser(ActorContext actor, long targetUserId) {
+        if (actor.superAdmin()) {
+            return;
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, create_user FROM tq_user WHERE id = ? AND deleted = FALSE", targetUserId);
+        if (rows.isEmpty()) {
+            throw TianquanBizException.notFound("用户不存在");
+        }
+        Set<Long> tenantStaffUserIds = loadTenantAssociatedStaffUserIds(actor.tenantId());
+        if (!isUserVisibleToTenant(actor, targetUserId, toLong(rows.getFirst().get("create_user")), tenantStaffUserIds)) {
+            throw TianquanBizException.forbidden("无权操作非本企业租户关联的用户账号");
+        }
     }
 
     @Override
@@ -1320,6 +1357,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public Map<String, Object> updateUser(ActorContext actor, long id, Map<String, Object> body) {
+        assertTenantCanManageUser(actor, id);
         String realName = requireText(body, "realName", "真实姓名不能为空");
         String effStatus = strOrDefault(body.get("status"), "ACTIVE");
         jdbc.update("UPDATE tq_user SET real_name = ?, avatar_url = ?, gender = ?, ethnicity = ?, email = ?, mobile = ?, identity_docs = ?, bank_cards = ?, status = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE",
@@ -1335,6 +1373,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public void updateUserStatus(ActorContext actor, long id, String status, String reason) {
+        assertTenantCanManageUser(actor, id);
         jdbc.update("UPDATE tq_user SET status = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND deleted = FALSE", status, actor.userId(), id);
         if (!"ACTIVE".equalsIgnoreCase(status)) {
             revokeAllUserSessionsAcrossTenants(id);
