@@ -2,6 +2,9 @@ package top.egon.cola.platform.tianquan.infrastructure.gateway;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanCompiledScopeVO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
 import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
 import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
@@ -26,18 +29,34 @@ public class JdbcOperationLogGateway implements OperationLogGateway {
 
     @Override
     public void record(ActorContext actor, String biz, String appCode, String action, String result, Map<String, Object> summary) {
+        Long deptId = resolveActorDeptId(actor);
         jdbc.update(
-                "INSERT INTO tq_operation_log (biz, tenant_id, app_code, staff_id, org_id, action, result, summary) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO tq_operation_log (biz, tenant_id, app_code, staff_id, org_id, dept_id, action, result, summary) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 biz,
                 actor.tenantId(),
                 appCode == null || appCode.isBlank() ? "tianquan" : appCode,
                 actor.staffId(),
                 actor.orgId(),
+                deptId,
                 action,
                 result == null || result.isBlank() ? "SUCCESS" : result,
                 json.toJson(summary == null ? Map.of() : summary, "{}")
         );
+    }
+
+    private Long resolveActorDeptId(ActorContext actor) {
+        Long ctxDept = TianquanDataScopeContext.currentDeptId();
+        if (ctxDept != null && ctxDept > 0L) {
+            return ctxDept;
+        }
+        if (actor.staffId() != null && actor.staffId() > 0L) {
+            List<Long> rows = jdbc.queryForList("SELECT dept_id FROM tq_staff WHERE id = ?", Long.class, actor.staffId());
+            if (!rows.isEmpty()) {
+                return rows.getFirst();
+            }
+        }
+        return null;
     }
 
     @Override
@@ -66,6 +85,7 @@ public class JdbcOperationLogGateway implements OperationLogGateway {
             where.append("AND l.tenant_id = ? ");
             params.add(tenantId);
         }
+        appendOpLogDataScope(actor, where, params);
         if (biz != null && !biz.isBlank()) {
             where.append("AND l.biz = ? ");
             params.add(biz.trim());
@@ -149,5 +169,48 @@ public class JdbcOperationLogGateway implements OperationLogGateway {
             out.add(item);
         }
         return TianquanPageData.of(out, total, pageQuery);
+    }
+
+    private void appendOpLogDataScope(ActorContext actor, StringBuilder where, List<Object> params) {
+        TianquanCompiledScopeVO scope = TianquanDataScopeContext.currentQueryScope();
+        if (scope == null || scope.all()) {
+            return;
+        }
+        if (scope.deny()) {
+            where.append("AND 1 = 0 ");
+            return;
+        }
+        List<String> branches = new ArrayList<>(3);
+        if (!scope.selfOnly()) {
+            if (!scope.orgIds().isEmpty()) {
+                StringBuilder in = new StringBuilder("l.org_id IN (");
+                for (int i = 0; i < scope.orgIds().size(); i++) {
+                    if (i > 0) in.append(", ");
+                    in.append("?");
+                    params.add(scope.orgIds().get(i));
+                }
+                in.append(")");
+                branches.add(in.toString());
+            }
+            if (!scope.deptIds().isEmpty()) {
+                StringBuilder in = new StringBuilder("l.dept_id IN (");
+                for (int i = 0; i < scope.deptIds().size(); i++) {
+                    if (i > 0) in.append(", ");
+                    in.append("?");
+                    params.add(scope.deptIds().get(i));
+                }
+                in.append(")");
+                branches.add(in.toString());
+            }
+        }
+        if (actor.staffId() != null && actor.staffId() > 0L) {
+            branches.add("l.staff_id = ?");
+            params.add(actor.staffId());
+        }
+        if (branches.isEmpty()) {
+            where.append("AND 1 = 0 ");
+            return;
+        }
+        where.append("AND (").append(String.join(" OR ", branches)).append(") ");
     }
 }

@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.*;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianquan.application.DirectoryApplicationService;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
 import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
@@ -186,6 +187,7 @@ public class TianquanDirectoryController {
     // 3. Organizations
     @Operation(operationId = "tianquan.directory.listOrganizations", summary = "List organizations")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.orgs", fallbackMenus = {"tianquan.page.depts", "tianquan.page.positions", "tianquan.page.staffs", "tianquan.page.users", "tianquan.page.roles"})
     @GetMapping("/organizations")
     public TianquanApiResponse<List<Map<String, Object>>> listOrganizations(
             @RequestParam(required = false) String name,
@@ -197,6 +199,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.pageOrganizations", summary = "Page organizations")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.orgs")
     @GetMapping("/organizations/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageOrganizations(
             @RequestParam(required = false) String name,
@@ -211,6 +214,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.createOrganization", summary = "Create organization")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.orgs", action = "org:create", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/organizations")
     public TianquanApiResponse<Map<String, Object>> createOrganization(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createOrganization(actorResolver.requireActor(), body));
@@ -218,6 +222,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.updateOrganization", summary = "Update organization")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.orgs", action = "org:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping("/organizations/{id}")
     public TianquanApiResponse<Map<String, Object>> updateOrganization(@PathVariable long id, @RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.updateOrganization(actorResolver.requireActor(), id, body));
@@ -225,6 +230,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.deleteOrganization", summary = "Delete organization")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.orgs", action = "org:delete", mode = TianquanDataScope.Mode.WRITE)
     @DeleteMapping("/organizations/{id}")
     public TianquanApiResponse<Void> deleteOrganization(@PathVariable long id) {
         service.deleteOrganization(actorResolver.requireActor(), id);
@@ -234,6 +240,7 @@ public class TianquanDirectoryController {
     // 4. Departments
     @Operation(operationId = "tianquan.directory.listDepartments", summary = "List departments")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.depts", fallbackMenus = {"tianquan.page.orgs", "tianquan.page.positions", "tianquan.page.staffs", "tianquan.page.users", "tianquan.page.roles"})
     @GetMapping("/departments")
     public TianquanApiResponse<List<Map<String, Object>>> listDepartments(
             @RequestParam(required = false) Long orgId,
@@ -245,6 +252,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.pageDepartments", summary = "Page departments")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.depts")
     @GetMapping("/departments/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageDepartments(
             @RequestParam(required = false) Long orgId,
@@ -259,6 +267,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.createDepartment", summary = "Create department")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.depts", action = "dept:create", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/departments")
     public TianquanApiResponse<Map<String, Object>> createDepartment(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createDepartment(actorResolver.requireActor(), body));
@@ -266,6 +275,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.updateDepartment", summary = "Update department")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.depts", action = "dept:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping("/departments/{id}")
     public TianquanApiResponse<Map<String, Object>> updateDepartment(@PathVariable long id, @RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.updateDepartment(actorResolver.requireActor(), id, body));
@@ -273,6 +283,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.deleteDepartment", summary = "Delete department")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.depts", action = "dept:delete", mode = TianquanDataScope.Mode.WRITE)
     @DeleteMapping("/departments/{id}")
     public TianquanApiResponse<Void> deleteDepartment(@PathVariable long id) {
         service.deleteDepartment(actorResolver.requireActor(), id);
@@ -282,6 +293,7 @@ public class TianquanDirectoryController {
     // 5. Positions
     @Operation(operationId = "tianquan.directory.listPositions", summary = "List positions")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.positions", fallbackMenus = {"tianquan.page.depts", "tianquan.page.staffs"})
     @GetMapping("/positions")
     public TianquanApiResponse<List<Map<String, Object>>> listPositions(
             @RequestParam(required = false) Long deptId,
@@ -294,6 +306,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.pagePositions", summary = "Page positions")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.positions")
     @GetMapping("/positions/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pagePositions(
             @RequestParam(required = false) Long deptId,
@@ -309,6 +322,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.createPosition", summary = "Create position")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.positions", action = "position:create", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/positions")
     public TianquanApiResponse<Map<String, Object>> createPosition(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createPosition(actorResolver.requireActor(), body));
@@ -316,6 +330,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.updatePosition", summary = "Update position")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.positions", action = "position:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping("/positions/{id}")
     public TianquanApiResponse<Map<String, Object>> updatePosition(@PathVariable long id, @RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.updatePosition(actorResolver.requireActor(), id, body));
@@ -323,6 +338,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.deletePosition", summary = "Delete position")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.positions", action = "position:delete", mode = TianquanDataScope.Mode.WRITE)
     @DeleteMapping("/positions/{id}")
     public TianquanApiResponse<Void> deletePosition(@PathVariable long id) {
         service.deletePosition(actorResolver.requireActor(), id);
@@ -332,6 +348,7 @@ public class TianquanDirectoryController {
     // 6. Users
     @Operation(operationId = "tianquan.directory.listUsers", summary = "List user accounts")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.users", fallbackMenus = {"tianquan.page.staffs"})
     @GetMapping("/users")
     public TianquanApiResponse<List<Map<String, Object>>> listUsers(
             @RequestParam(required = false) String username,
@@ -344,6 +361,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.pageUsers", summary = "Page user accounts")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.users")
     @GetMapping("/users/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageUsers(
             @RequestParam(required = false) String username,
@@ -359,6 +377,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.createUser", summary = "Create user account")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.users", action = "user:create", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/users")
     public TianquanApiResponse<Map<String, Object>> createUser(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createUser(actorResolver.requireActor(), body));
@@ -366,6 +385,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.updateUser", summary = "Update user account")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.users", action = "user:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping("/users/{id}")
     public TianquanApiResponse<Map<String, Object>> updateUser(@PathVariable long id, @RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.updateUser(actorResolver.requireActor(), id, body));
@@ -373,6 +393,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.updateUserStatus", summary = "Update user account status")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.users", action = "user:status", mode = TianquanDataScope.Mode.WRITE)
     @PatchMapping("/users/{id}/status")
     public TianquanApiResponse<Void> updateUserStatus(@PathVariable long id, @RequestBody Map<String, Object> body) {
         service.updateUserStatus(
@@ -387,6 +408,7 @@ public class TianquanDirectoryController {
     // 7. Staffs & EmpNo Rule
     @Operation(operationId = "tianquan.directory.listStaffs", summary = "List staff members")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.staffs", fallbackMenus = {"tianquan.page.depts", "tianquan.page.orgs"})
     @GetMapping("/staffs")
     public TianquanApiResponse<List<Map<String, Object>>> listStaffs(
             @RequestParam(required = false) Long orgId,
@@ -399,6 +421,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.pageStaffs", summary = "Page staff members")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.staffs")
     @GetMapping("/staffs/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageStaffs(
             @RequestParam(required = false) Long orgId,
@@ -414,6 +437,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.createStaff", summary = "Create staff member")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.staffs", action = "staff:create", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/staffs")
     public TianquanApiResponse<Map<String, Object>> createStaff(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createStaff(actorResolver.requireActor(), body));
@@ -421,6 +445,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.updateStaff", summary = "Update staff member")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.staffs", action = "staff:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping("/staffs/{id}")
     public TianquanApiResponse<Map<String, Object>> updateStaff(@PathVariable long id, @RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.updateStaff(actorResolver.requireActor(), id, body));
@@ -428,6 +453,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.archiveStaff", summary = "Archive departed staff member")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.staffs", action = "staff:archive", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/staffs/{id}/archive")
     public TianquanApiResponse<Void> archiveStaff(@PathVariable long id, @RequestBody(required = false) Map<String, Object> body) {
         String leaveDate = body == null || body.get("leaveDate") == null ? null : String.valueOf(body.get("leaveDate"));
@@ -438,6 +464,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.bindStaffRoles", summary = "Bind RBAC3 roles to staff member")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.staffs", action = "staff:role:assign", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping("/staffs/{id}/roles")
     public TianquanApiResponse<Map<String, Object>> bindStaffRoles(@PathVariable long id, @RequestBody Map<String, Object> body) {
         List<Long> roleIds = new ArrayList<>();
@@ -460,6 +487,7 @@ public class TianquanDirectoryController {
 
     @Operation(operationId = "tianquan.directory.saveEmpNoRule", summary = "Save employee number generation rule")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.staffs", action = "staff:empno:rule", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping("/staffs/emp-no-rule")
     public TianquanApiResponse<Map<String, Object>> saveEmpNoRule(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.saveEmpNoRule(actorResolver.requireActor(), body));

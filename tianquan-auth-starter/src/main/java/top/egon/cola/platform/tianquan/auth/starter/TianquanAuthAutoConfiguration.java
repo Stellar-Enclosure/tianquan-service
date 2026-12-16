@@ -7,12 +7,23 @@ import org.redisson.api.RedissonClient;
 import org.redisson.config.ClusterServersConfig;
 import org.redisson.config.Config;
 import org.redisson.config.SingleServerConfig;
+import org.springframework.aop.Advisor;
+import org.springframework.aop.support.ComposablePointcut;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
+import org.springframework.aop.support.annotation.AnnotationMatchingPointcut;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Role;
+import org.springframework.core.Ordered;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeMethodInterceptor;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeProvider;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanHttpDataScopeClient;
 
 import javax.net.ssl.TrustManagerFactory;
 import java.io.ByteArrayInputStream;
@@ -79,6 +90,37 @@ public class TianquanAuthAutoConfiguration {
         ObjectMapper mapper = resolveObjectMapper(objectMapperProvider);
         Clock clock = resolveClock(clockProvider);
         return new TianquanClientCredentialsClient(properties, mapper, clock);
+    }
+
+    @Bean("tianquanDataScopeProvider")
+    @ConditionalOnMissingBean(TianquanDataScopeProvider.class)
+    @ConditionalOnProperty(prefix = "tianquan.auth.data-scope", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public TianquanDataScopeProvider tianquanDataScopeProvider(
+            TianquanAuthProperties properties,
+            ObjectProvider<ObjectMapper> objectMapperProvider,
+            ObjectProvider<Clock> clockProvider
+    ) {
+        ObjectMapper mapper = resolveObjectMapper(objectMapperProvider);
+        Clock clock = resolveClock(clockProvider);
+        return new TianquanHttpDataScopeClient(properties, mapper, clock);
+    }
+
+    @Bean("tianquanDataScopeAdvisor")
+    @Role(BeanDefinition.ROLE_INFRASTRUCTURE)
+    @ConditionalOnProperty(prefix = "tianquan.auth.data-scope", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public static Advisor tianquanDataScopeAdvisor(
+            ObjectProvider<TianquanDataScopeProvider> dataScopeProvider,
+            ObjectProvider<TianquanAuthProperties> propertiesProvider
+    ) {
+        ComposablePointcut pointcut = new ComposablePointcut(
+                AnnotationMatchingPointcut.forMethodAnnotation(TianquanDataScope.class)
+        ).union(AnnotationMatchingPointcut.forClassAnnotation(TianquanDataScope.class));
+        DefaultPointcutAdvisor advisor = new DefaultPointcutAdvisor(
+                pointcut,
+                new TianquanDataScopeMethodInterceptor(dataScopeProvider, propertiesProvider)
+        );
+        advisor.setOrder(Ordered.HIGHEST_PRECEDENCE + 50);
+        return advisor;
     }
 
     private static ObjectMapper resolveObjectMapper(ObjectProvider<ObjectMapper> provider) {

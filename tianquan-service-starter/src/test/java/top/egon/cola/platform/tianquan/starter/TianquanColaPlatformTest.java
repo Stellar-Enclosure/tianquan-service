@@ -1245,4 +1245,188 @@ class TianquanColaPlatformTest {
 
         loginAndGetToken("test1", "t1-pending-candidate", "Candidate@2026", "BROWSER", "Candidate Browser");
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldEnforceDeptAndSubDataScopeAndMultiAppCompilationEndToEnd() throws Exception {
+        String superToken = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "Super MultiApp");
+        String t1Token = loginAndGetToken("test1", "tenant-admin", "Tenant@2026", "BROWSER", "T1 Admin Setup");
+
+        // 1. Comma-separated appCode compiles menus from both tianshu & tianxuan
+        mockMvc.perform(get("/api/v1/tianquan/me/data-scope")
+                        .param("appCode", "tianshu,tianxuan")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + superToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'tianshu.page.bizs')]").isNotEmpty())
+                .andExpect(jsonPath("$.data.pageCodes[?(@ == 'tianxuan.page.config.items')]").isNotEmpty());
+
+        // 2. Create Dept A -> SubDept A1 and sibling Dept B under test1 org 201
+        long deptA = createDept(t1Token, 201L, null, "DS-DEPT-A", "研发中心A");
+        long deptA1 = createDept(t1Token, 201L, deptA, "DS-DEPT-A1", "研发一组A1");
+        long deptB = createDept(t1Token, 201L, null, "DS-DEPT-B", "市场中心B");
+
+        long userLeadA = createUser(t1Token, "ds-lead-a", "组长A", "LeadA@2026");
+        long userMemberA1 = createUser(t1Token, "ds-member-a1", "成员A1", "MemberA1@2026");
+        long userMemberB = createUser(t1Token, "ds-member-b", "成员B", "MemberB@2026");
+
+        long staffLeadA = createStaff(t1Token, userLeadA, "组长A", 201L, deptA);
+        long staffMemberA1 = createStaff(t1Token, userMemberA1, "成员A1", 201L, deptA1);
+        long staffMemberB = createStaff(t1Token, userMemberB, "成员B", 201L, deptB);
+
+        // 3. Create custom role with DEPT_AND_SUB on depts/staffs/loginLogs and narrower DEPT on staff:edit
+        MvcResult roleRes = mockMvc.perform(post("/api/v1/tianquan/roles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "code", "DS_DEPT_LEAD",
+                                "name", "部门级数据权限测试角色",
+                                "appCode", "tianquan",
+                                "groupId", 3
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        long roleId = ((Number) ((Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                roleRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data")).get("id")).longValue();
+
+        // Fixed catalog IDs from V1 & V6 migrations
+        long deptsMenuId = 104L;
+        long staffsMenuId = 106L;
+        long loginLogsMenuId = 116L;
+        long staffEditActionId = 1062L;
+
+        mockMvc.perform(put("/api/v1/tianquan/roles/" + roleId + "/grants")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "pages", Map.of(
+                                        String.valueOf(deptsMenuId), Map.of("scope", "DEPT_AND_SUB", "targets", List.of()),
+                                        String.valueOf(staffsMenuId), Map.of("scope", "DEPT_AND_SUB", "targets", List.of()),
+                                        String.valueOf(loginLogsMenuId), Map.of("scope", "DEPT_AND_SUB", "targets", List.of())
+                                ),
+                                "actions", Map.of(
+                                        String.valueOf(staffEditActionId), Map.of("scope", "DEPT", "targets", List.of())
+                                )
+                        ))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/v1/tianquan/staffs/" + staffLeadA + "/roles")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + t1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("roleIds", List.of(roleId)))))
+                .andExpect(status().isOk());
+
+        // 4. All three users log in so tq_login_log captures their org_id + dept_id
+        String leadAToken = loginAndGetToken("test1", "ds-lead-a", "LeadA@2026", "BROWSER", "LeadA Browser");
+        loginAndGetToken("test1", "ds-member-a1", "MemberA1@2026", "BROWSER", "MemberA1 Browser");
+        loginAndGetToken("test1", "ds-member-b", "MemberB@2026", "BROWSER", "MemberB Browser");
+
+        // 5. Lead A sees Dept A and SubDept A1, NOT sibling Dept B
+        MvcResult deptListRes = mockMvc.perform(get("/api/v1/tianquan/departments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + leadAToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        List<Map<String, Object>> visibleDepts = (List<Map<String, Object>>) mapper.<Map<String, Object>>readValue(
+                deptListRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        List<String> visibleDeptCodes = visibleDepts.stream().map(d -> String.valueOf(d.get("code"))).toList();
+        assertThat(visibleDeptCodes).contains("DS-DEPT-A", "DS-DEPT-A1").doesNotContain("DS-DEPT-B");
+
+        // 6. Lead A sees staff Lead A and Member A1, NOT Member B
+        MvcResult staffListRes = mockMvc.perform(get("/api/v1/tianquan/staffs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + leadAToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        List<Map<String, Object>> visibleStaffs = (List<Map<String, Object>>) mapper.<Map<String, Object>>readValue(
+                staffListRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        List<String> visibleStaffNames = visibleStaffs.stream().map(s -> String.valueOf(s.get("name"))).toList();
+        assertThat(visibleStaffNames).contains("组长A", "成员A1").doesNotContain("成员B");
+
+        // 7. Lead A sees login logs of Lead A and Member A1, NOT Member B
+        MvcResult logRes = mockMvc.perform(get("/api/v1/tianquan/security/login-logs/page")
+                        .param("pageSize", "50")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + leadAToken))
+                .andExpect(status().isOk())
+                .andReturn();
+        Map<String, Object> logPage = (Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                logRes.getResponse().getContentAsString(), new TypeReference<>() {}).get("data");
+        List<Map<String, Object>> logRecords = (List<Map<String, Object>>) logPage.get("records");
+        List<String> logUsernames = logRecords.stream().map(r -> String.valueOf(r.get("username"))).toList();
+        assertThat(logUsernames).contains("ds-lead-a", "ds-member-a1").doesNotContain("ds-member-b");
+
+        // 8. Action scope clamping: staff:edit is DEPT (only deptA), so editing Member B or SubDept A1 returns 403, editing Dept A succeeds
+        mockMvc.perform(put("/api/v1/tianquan/staffs/" + staffMemberB)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + leadAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("name", "篡改B", "orgId", 201, "deptId", deptB))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/v1/tianquan/staffs/" + staffMemberA1)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + leadAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("name", "篡改A1", "orgId", 201, "deptId", deptA1))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/v1/tianquan/staffs/" + staffLeadA)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + leadAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("name", "组长A-已更新", "orgId", 201, "deptId", deptA))))
+                .andExpect(status().isOk());
+
+        // 9. Missing action staff:create returns 403
+        mockMvc.perform(post("/api/v1/tianquan/staffs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + leadAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("userId", userMemberB, "name", "越权新增", "orgId", 201, "deptId", deptB))))
+                .andExpect(status().isForbidden());
+    }
+
+    @SuppressWarnings("unchecked")
+    private long createDept(String token, long orgId, Long parentId, String code, String name) throws Exception {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("orgId", orgId);
+        if (parentId != null) body.put("parentId", parentId);
+        body.put("code", code);
+        body.put("name", name);
+        MvcResult res = mockMvc.perform(post("/api/v1/tianquan/departments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andReturn();
+        return ((Number) ((Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                res.getResponse().getContentAsString(), new TypeReference<>() {}).get("data")).get("id")).longValue();
+    }
+
+    @SuppressWarnings("unchecked")
+    private long createUser(String token, String username, String realName, String password) throws Exception {
+        MvcResult res = mockMvc.perform(post("/api/v1/tianquan/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "username", username, "realName", realName, "password", password))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return ((Number) ((Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                res.getResponse().getContentAsString(), new TypeReference<>() {}).get("data")).get("id")).longValue();
+    }
+
+    @SuppressWarnings("unchecked")
+    private long createStaff(String token, long userId, String name, long orgId, long deptId) throws Exception {
+        MvcResult res = mockMvc.perform(post("/api/v1/tianquan/staffs")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "userId", userId, "name", name, "orgId", orgId, "deptId", deptId))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return ((Number) ((Map<String, Object>) mapper.<Map<String, Object>>readValue(
+                res.getResponse().getContentAsString(), new TypeReference<>() {}).get("data")).get("id")).longValue();
+    }
+
+    private long findIdByCode(List<Map<String, Object>> items, String code) {
+        return items.stream()
+                .filter(m -> code.equals(String.valueOf(m.get("code"))))
+                .map(m -> ((Number) m.get("id")).longValue())
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Catalog code not found: " + code));
+    }
 }

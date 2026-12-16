@@ -10,6 +10,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import top.egon.cola.platform.tianquan.auth.starter.InMemoryTianquanSessionStore;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanSessionStore;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanCompiledScopeVO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.domain.directory.DirectoryPolicy;
 import top.egon.cola.platform.tianquan.domain.gateway.DirectoryGateway;
@@ -965,6 +967,8 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
                 "SELECT id, name FROM tq_region WHERE deleted = FALSE AND tenant_id = ?", tid)) {
             regionNameById.put(((Number) reg.get("id")).longValue(), str(reg.get("name")));
         }
+        TianquanCompiledScopeVO queryScope = TianquanDataScopeContext.currentQueryScope();
+        Set<Long> deptOwningOrgs = resolveOrgIdsForDepts(tid, queryScope);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
                 "SELECT o.id, o.parent_id, o.region_id, o.code, o.name, o.short_name, o.org_form, o.description, "
@@ -972,8 +976,10 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
                         + "o.admin_region_id, o.admin_region_path, o.contact_name, o.contact_phone, o.address, o.postal_code, o.fax, o.email, "
                         + "o.id_type_code, o.registration_no, o.credit_code, o.branch_code, o.duns_code, o.company_name, o.company_type, "
                         + "o.legal_rep, o.registered_address, o.established_date, o.business_term_end, o.industry_code, o.business_scope, "
-                        + "o.taxpayer_id, o.company_phone, o.bank_name, o.bank_account, o.taxpayer_type, o.status "
+                        + "o.taxpayer_id, o.company_phone, o.bank_name, o.bank_account, o.taxpayer_type, o.status, o.create_user "
                         + "FROM tq_org o WHERE o.deleted = FALSE AND o.tenant_id = ? ORDER BY o.id", tid)) {
+            Long rowId = toLong(r.get("id"));
+            if (!matchesOrgScope(queryScope, rowId, toLong(r.get("create_user")), deptOwningOrgs, actor)) continue;
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("status"), status)) continue;
             Long rowRegionId = toLong(r.get("region_id"));
             if (regionId != null && !regionId.equals(rowRegionId)) continue;
@@ -1098,6 +1104,9 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     @Override
     public Map<String, Object> createOrganization(ActorContext actor, Map<String, Object> body) {
         OrgPayload p = parseAndValidateOrgPayload(body);
+        if (p.parentId() != null) {
+            TianquanDataScopeContext.assertTargetWriteAllowed(p.parentId(), null);
+        }
         long id = insertReturningId(jdbc,
                 "INSERT INTO tq_org (tenant_id, parent_id, region_id, code, name, short_name, org_form, description, "
                         + "is_accounting_org, accounting_org_type, country_code, currency_code, function_type_codes, "
@@ -1120,6 +1129,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public Map<String, Object> updateOrganization(ActorContext actor, long id, Map<String, Object> body) {
+        assertOrgRowWriteAllowed(actor, id);
         OrgPayload p = parseAndValidateOrgPayload(body);
         jdbc.update(
                 "UPDATE tq_org SET parent_id = ?, region_id = ?, code = ?, name = ?, short_name = ?, org_form = ?, description = ?, "
@@ -1143,6 +1153,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public void deleteOrganization(ActorContext actor, long id) {
+        assertOrgRowWriteAllowed(actor, id);
         Integer depts = jdbc.queryForObject("SELECT COUNT(*) FROM tq_dept WHERE deleted = FALSE AND tenant_id = ? AND org_id = ?", Integer.class, actor.tenantId(), id);
         if (depts != null && depts > 0) throw TianquanBizException.conflict("该组织下仍存在 " + depts + " 个部门，无法删除");
         jdbc.update("UPDATE tq_org SET deleted = TRUE, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?", actor.userId(), id, actor.tenantId());
@@ -1162,11 +1173,16 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
                 "SELECT id, name FROM tq_staff WHERE tenant_id = ?", tid)) {
             staffNameById.put(((Number) s.get("id")).longValue(), str(s.get("name")));
         }
+        TianquanCompiledScopeVO queryScope = TianquanDataScopeContext.currentQueryScope();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT d.id, d.org_id, d.parent_id, d.code, d.name, d.manager_staff_id, d.status "
+                "SELECT d.id, d.org_id, d.parent_id, d.code, d.name, d.manager_staff_id, d.status, d.create_user "
                         + "FROM tq_dept d WHERE d.deleted = FALSE AND d.tenant_id = ? ORDER BY d.org_id, d.id", tid)) {
+            Long rowDeptId = toLong(r.get("id"));
             Long rowOrgId = toLong(r.get("org_id"));
+            if (queryScope != null && !queryScope.matchesRow(
+                    rowOrgId, rowDeptId, toLong(r.get("create_user")), null,
+                    actor.userId(), TianquanDataScopeContext.currentSelfIdentifiers())) continue;
             if (orgId != null && !orgId.equals(rowOrgId)) continue;
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("status"), status)) continue;
             Long managerId = toLong(r.get("manager_staff_id"));
@@ -1182,6 +1198,8 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     public Map<String, Object> createDepartment(ActorContext actor, Map<String, Object> body) {
         Long orgId = toLong(body.get("orgId"));
         if (orgId == null) throw TianquanBizException.badRequest("所属组织不能为空");
+        Long parentId = toLong(body.get("parentId"));
+        TianquanDataScopeContext.assertTargetWriteAllowed(orgId, parentId);
         String code = requireText(body, "code", "部门编码不能为空");
         String name = requireText(body, "name", "部门名称不能为空");
         long id = insertReturningId(jdbc,
@@ -1194,6 +1212,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public Map<String, Object> updateDepartment(ActorContext actor, long id, Map<String, Object> body) {
+        assertDeptRowWriteAllowed(actor, id);
         String code = requireText(body, "code", "部门编码不能为空");
         String name = requireText(body, "name", "部门名称不能为空");
         jdbc.update("UPDATE tq_dept SET org_id = COALESCE(?, org_id), parent_id = ?, code = ?, name = ?, manager_staff_id = ?, status = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
@@ -1205,6 +1224,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public void deleteDepartment(ActorContext actor, long id) {
+        assertDeptRowWriteAllowed(actor, id);
         Integer children = jdbc.queryForObject("SELECT COUNT(*) FROM tq_dept WHERE deleted = FALSE AND tenant_id = ? AND parent_id = ?", Integer.class, actor.tenantId(), id);
         if (children != null && children > 0) throw TianquanBizException.conflict("该部门存在子部门，无法删除");
         Integer staffs = jdbc.queryForObject("SELECT COUNT(*) FROM tq_staff WHERE deleted = FALSE AND tenant_id = ? AND dept_id = ? AND status = 'ACTIVE'", Integer.class, actor.tenantId(), id);
@@ -1217,20 +1237,29 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     public List<Map<String, Object>> listPositions(ActorContext actor, Long deptId, String name, String code, String sequence, String status) {
         long tid = actor.tenantId();
         Map<Long, String> deptNameById = new HashMap<>();
+        Map<Long, Long> deptOrgById = new HashMap<>();
         for (Map<String, Object> d : jdbc.queryForList(
-                "SELECT id, name FROM tq_dept WHERE tenant_id = ?", tid)) {
-            deptNameById.put(((Number) d.get("id")).longValue(), str(d.get("name")));
+                "SELECT id, org_id, name FROM tq_dept WHERE tenant_id = ?", tid)) {
+            long did = ((Number) d.get("id")).longValue();
+            deptNameById.put(did, str(d.get("name")));
+            Long oid = toLong(d.get("org_id"));
+            if (oid != null) deptOrgById.put(did, oid);
         }
         Map<Long, Long> activeStaffCountByPos = new HashMap<>();
         for (Map<String, Object> sc : jdbc.queryForList(
                 "SELECT position_id, COUNT(*) AS cnt FROM tq_staff WHERE deleted = FALSE AND status = 'ACTIVE' AND tenant_id = ? AND position_id IS NOT NULL GROUP BY position_id", tid)) {
             activeStaffCountByPos.put(((Number) sc.get("position_id")).longValue(), ((Number) sc.get("cnt")).longValue());
         }
+        TianquanCompiledScopeVO queryScope = TianquanDataScopeContext.currentQueryScope();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT p.id, p.dept_id, p.code, p.name, p.sequence, p.grade, p.status "
+                "SELECT p.id, p.dept_id, p.code, p.name, p.sequence, p.grade, p.status, p.create_user "
                         + "FROM tq_position p WHERE p.deleted = FALSE AND p.tenant_id = ? ORDER BY p.id", tid)) {
             Long rowDeptId = toLong(r.get("dept_id"));
+            Long rowOrgId = rowDeptId == null ? null : deptOrgById.get(rowDeptId);
+            if (queryScope != null && !queryScope.matchesRow(
+                    rowOrgId, rowDeptId, toLong(r.get("create_user")), null,
+                    actor.userId(), TianquanDataScopeContext.currentSelfIdentifiers())) continue;
             if (deptId != null && !deptId.equals(rowDeptId)) continue;
             if (!matches(r.get("name"), name) || !matches(r.get("code"), code) || !matchesExact(r.get("sequence"), sequence) || !matchesExact(r.get("status"), status)) continue;
             long posId = ((Number) r.get("id")).longValue();
@@ -1245,6 +1274,9 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public Map<String, Object> createPosition(ActorContext actor, Map<String, Object> body) {
+        Long posDeptId = toLong(body.get("deptId"));
+        Long posOrgId = lookupDeptOrgId(actor.tenantId(), posDeptId);
+        TianquanDataScopeContext.assertTargetWriteAllowed(posOrgId, posDeptId);
         String code = requireText(body, "code", "岗位编码不能为空");
         String name = requireText(body, "name", "岗位名称不能为空");
         String sequence = strOrDefault(body.get("sequence"), "BASIC");
@@ -1259,6 +1291,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public Map<String, Object> updatePosition(ActorContext actor, long id, Map<String, Object> body) {
+        assertPositionRowWriteAllowed(actor, id);
         String code = requireText(body, "code", "岗位编码不能为空");
         String name = requireText(body, "name", "岗位名称不能为空");
         String sequence = strOrDefault(body.get("sequence"), "BASIC");
@@ -1274,6 +1307,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public void deletePosition(ActorContext actor, long id) {
+        assertPositionRowWriteAllowed(actor, id);
         assertPositionNotOccupied(actor.tenantId(), id, "删除");
         jdbc.update("UPDATE tq_position SET deleted = TRUE, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ?", actor.userId(), id, actor.tenantId());
         opLog.record(actor, "IAM_POSITION", "tianquan", "POSITION_DELETE", "SUCCESS", Map.of("positionId", id));
@@ -1289,12 +1323,23 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public List<Map<String, Object>> listUsers(ActorContext actor, String username, String realName, String mobile, String email, String status) {
-        Set<Long> tenantStaffUserIds = actor.superAdmin() ? Set.of() : loadTenantAssociatedStaffUserIds(actor.tenantId());
+        TianquanCompiledScopeVO queryScope = TianquanDataScopeContext.currentQueryScope();
+        Set<Long> tenantStaffUserIds = actor.superAdmin()
+                ? Set.of()
+                : loadScopedStaffUserIds(actor, queryScope);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList("SELECT id, username, real_name, avatar_url, gender, ethnicity, email, mobile, identity_docs, bank_cards, status, create_user FROM tq_user WHERE deleted = FALSE ORDER BY id")) {
             long uid = ((Number) r.get("id")).longValue();
-            if (!actor.superAdmin() && !isUserVisibleToTenant(actor, uid, toLong(r.get("create_user")), tenantStaffUserIds)) {
-                continue;
+            Long rowCreateUser = toLong(r.get("create_user"));
+            if (!actor.superAdmin()) {
+                if (queryScope != null && !queryScope.all()) {
+                    boolean selfRow = Objects.equals(actor.userId(), uid) || Objects.equals(actor.userId(), rowCreateUser);
+                    if (!selfRow && !tenantStaffUserIds.contains(uid)) {
+                        continue;
+                    }
+                } else if (!isUserVisibleToTenant(actor, uid, rowCreateUser, tenantStaffUserIds)) {
+                    continue;
+                }
             }
             if (!matches(r.get("username"), username) || !matches(r.get("real_name"), realName)
                     || !matches(r.get("mobile"), mobile) || !matches(r.get("email"), email) || !matchesExact(r.get("status"), status)) continue;
@@ -1336,8 +1381,17 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
             throw TianquanBizException.notFound("用户不存在");
         }
         Set<Long> tenantStaffUserIds = loadTenantAssociatedStaffUserIds(actor.tenantId());
-        if (!isUserVisibleToTenant(actor, targetUserId, toLong(rows.getFirst().get("create_user")), tenantStaffUserIds)) {
+        Long rowCreateUser = toLong(rows.getFirst().get("create_user"));
+        if (!isUserVisibleToTenant(actor, targetUserId, rowCreateUser, tenantStaffUserIds)) {
             throw TianquanBizException.forbidden("无权操作非本企业租户关联的用户账号");
+        }
+        TianquanCompiledScopeVO actionScope = TianquanDataScopeContext.currentActionScope();
+        if (actionScope != null && !actionScope.all()) {
+            boolean selfRow = Objects.equals(actor.userId(), targetUserId) || Objects.equals(actor.userId(), rowCreateUser);
+            Set<Long> scopedStaffUserIds = loadScopedStaffUserIds(actor, actionScope);
+            if (!selfRow && !scopedStaffUserIds.contains(targetUserId)) {
+                throw TianquanBizException.forbidden("当前数据权限范围不允许操作该用户账号");
+            }
         }
     }
 
@@ -1416,15 +1470,20 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         for (Map<String, Object> p : jdbc.queryForList("SELECT id, name FROM tq_position WHERE tenant_id = ?", tid)) {
             posNameById.put(((Number) p.get("id")).longValue(), str(p.get("name")));
         }
+        TianquanCompiledScopeVO queryScope = TianquanDataScopeContext.currentQueryScope();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
                 "SELECT s.id, s.user_id, u.username, s.emp_no, s.name, s.org_id, s.dept_id, "
                         + "s.extra_dept_ids, s.position_id, s.extra_position_ids, s.hire_date, s.leave_date, "
-                        + "s.bio, s.work_experiences, s.education_experiences, s.resumes, s.status "
+                        + "s.bio, s.work_experiences, s.education_experiences, s.resumes, s.status, s.create_user "
                         + "FROM tq_staff s LEFT JOIN tq_user u ON u.id = s.user_id "
                         + "WHERE s.deleted = FALSE AND s.tenant_id = ? ORDER BY s.id", tid)) {
             Long rowOrgId = toLong(r.get("org_id"));
             Long rowDeptId = toLong(r.get("dept_id"));
+            List<Long> rowExtraDepts = json.parseLongList(r.get("extra_dept_ids"));
+            if (!matchesStaffScope(queryScope, rowOrgId, rowDeptId, rowExtraDepts, toLong(r.get("user_id")), toLong(r.get("create_user")), actor)) {
+                continue;
+            }
             Long rowPosId = toLong(r.get("position_id"));
             if (orgId != null && !orgId.equals(rowOrgId)) continue;
             if (deptId != null && !deptId.equals(rowDeptId)) continue;
@@ -1447,6 +1506,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
     public Map<String, Object> createStaff(ActorContext actor, Map<String, Object> body) {
         Long userId = toLong(body.get("userId"));
         if (userId == null) throw TianquanBizException.badRequest("必须关联一个全局用户");
+        TianquanDataScopeContext.assertTargetWriteAllowed(toLong(body.get("orgId")), toLong(body.get("deptId")));
         String name = requireText(body, "name", "职员姓名不能为空");
         String empNo = str(body.get("empNo"));
         if (empNo.isBlank()) empNo = allocateNextEmpNo(actor.tenantId());
@@ -1464,6 +1524,8 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public Map<String, Object> updateStaff(ActorContext actor, long id, Map<String, Object> body) {
+        assertStaffRowWriteAllowed(actor, id);
+        TianquanDataScopeContext.assertTargetWriteAllowed(toLong(body.get("orgId")), toLong(body.get("deptId")));
         String name = requireText(body, "name", "职员姓名不能为空");
         jdbc.update("UPDATE tq_staff SET name = ?, org_id = ?, dept_id = ?, extra_dept_ids = ?, position_id = ?, extra_position_ids = ?, hire_date = ?, leave_date = ?, bio = ?, work_experiences = ?, education_experiences = ?, resumes = ?, status = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
                 name, toLong(body.get("orgId")), toLong(body.get("deptId")), json.toJson(body.get("extraDeptIds"), "[]"),
@@ -1476,6 +1538,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public void archiveStaff(ActorContext actor, long id, String leaveDate, String reason) {
+        assertStaffRowWriteAllowed(actor, id);
         String effLeave = (leaveDate == null || leaveDate.isBlank()) ? LocalDate.now().toString() : leaveDate.trim();
         jdbc.update("UPDATE tq_staff SET status = 'ARCHIVED', leave_date = ?, update_user = ?, update_time = CURRENT_TIMESTAMP WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
                 effLeave, actor.userId(), id, actor.tenantId());
@@ -1484,6 +1547,7 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
 
     @Override
     public Map<String, Object> bindStaffRoles(ActorContext actor, long staffId, List<Long> roleIds, String reason) {
+        assertStaffRowWriteAllowed(actor, staffId);
         Set<Long> uniqueIds = new LinkedHashSet<>(roleIds == null ? List.of() : roleIds);
         for (Long rid : uniqueIds) {
             List<Map<String, Object>> rr = jdbc.queryForList("SELECT id, tenant_id, name, is_platform_admin FROM tq_role WHERE deleted = FALSE AND id = ?", rid);
@@ -1545,5 +1609,122 @@ public class JdbcDirectoryGateway implements DirectoryGateway {
         set.add("tianquan");
         set.addAll(apps);
         return new ArrayList<>(set);
+    }
+
+    private Set<Long> resolveOrgIdsForDepts(long tenantId, TianquanCompiledScopeVO scope) {
+        if (scope == null || scope.all() || scope.deny() || scope.deptIds().isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> deptSet = new LinkedHashSet<>(scope.deptIds());
+        Set<Long> orgIds = new LinkedHashSet<>();
+        for (Map<String, Object> d : jdbc.queryForList(
+                "SELECT id, org_id FROM tq_dept WHERE tenant_id = ? AND deleted = FALSE", tenantId)) {
+            Long did = toLong(d.get("id"));
+            Long oid = toLong(d.get("org_id"));
+            if (did != null && oid != null && deptSet.contains(did)) {
+                orgIds.add(oid);
+            }
+        }
+        return orgIds;
+    }
+
+    private boolean matchesOrgScope(
+            TianquanCompiledScopeVO scope, Long rowOrgId, Long rowCreateUser, Set<Long> deptOwningOrgs, ActorContext actor) {
+        if (scope == null || scope.all()) return true;
+        if (scope.deny()) return false;
+        if (scope.matchesRow(rowOrgId, null, rowCreateUser, null, actor.userId(), TianquanDataScopeContext.currentSelfIdentifiers())) {
+            return true;
+        }
+        return rowOrgId != null && deptOwningOrgs.contains(rowOrgId);
+    }
+
+    private boolean matchesStaffScope(
+            TianquanCompiledScopeVO scope, Long rowOrgId, Long rowDeptId, List<Long> extraDeptIds,
+            Long rowUserId, Long rowCreateUser, ActorContext actor) {
+        if (scope == null || scope.all()) return true;
+        if (scope.deny()) return false;
+        Set<String> selfIds = TianquanDataScopeContext.currentSelfIdentifiers();
+        if (scope.matchesRow(rowOrgId, rowDeptId, rowUserId, null, actor.userId(), selfIds)) {
+            return true;
+        }
+        if (rowCreateUser != null && Objects.equals(actor.userId(), rowCreateUser)) {
+            return true;
+        }
+        if (!scope.selfOnly() && extraDeptIds != null && !extraDeptIds.isEmpty()) {
+            for (Long ed : extraDeptIds) {
+                if (ed != null && scope.deptIds().contains(ed)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private Set<Long> loadScopedStaffUserIds(ActorContext actor, TianquanCompiledScopeVO scope) {
+        if (scope == null || scope.all()) {
+            return loadTenantAssociatedStaffUserIds(actor.tenantId());
+        }
+        if (scope.deny()) {
+            return Set.of();
+        }
+        Set<Long> ids = new LinkedHashSet<>();
+        for (Map<String, Object> s : jdbc.queryForList(
+                "SELECT user_id, org_id, dept_id, extra_dept_ids, create_user FROM tq_staff WHERE deleted = FALSE AND tenant_id = ?",
+                actor.tenantId())) {
+            Long uid = toLong(s.get("user_id"));
+            if (uid == null) continue;
+            if (matchesStaffScope(scope, toLong(s.get("org_id")), toLong(s.get("dept_id")),
+                    json.parseLongList(s.get("extra_dept_ids")), uid, toLong(s.get("create_user")), actor)) {
+                ids.add(uid);
+            }
+        }
+        return ids;
+    }
+
+    private Long lookupDeptOrgId(long tenantId, Long deptId) {
+        if (deptId == null || deptId <= 0L) return null;
+        List<Long> rows = jdbc.queryForList(
+                "SELECT org_id FROM tq_dept WHERE id = ? AND tenant_id = ? AND deleted = FALSE", Long.class, deptId, tenantId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    private void assertOrgRowWriteAllowed(ActorContext actor, long id) {
+        if (TianquanDataScopeContext.currentQueryScope() == null) return;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, create_user FROM tq_org WHERE id = ? AND tenant_id = ? AND deleted = FALSE", id, actor.tenantId());
+        if (rows.isEmpty()) return;
+        TianquanDataScopeContext.assertWriteAllowed(id, null, toLong(rows.getFirst().get("create_user")), null);
+    }
+
+    private void assertDeptRowWriteAllowed(ActorContext actor, long id) {
+        if (TianquanDataScopeContext.currentQueryScope() == null) return;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, org_id, create_user FROM tq_dept WHERE id = ? AND tenant_id = ? AND deleted = FALSE", id, actor.tenantId());
+        if (rows.isEmpty()) return;
+        Map<String, Object> r = rows.getFirst();
+        TianquanDataScopeContext.assertWriteAllowed(toLong(r.get("org_id")), id, toLong(r.get("create_user")), null);
+    }
+
+    private void assertPositionRowWriteAllowed(ActorContext actor, long id) {
+        if (TianquanDataScopeContext.currentQueryScope() == null) return;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, dept_id, create_user FROM tq_position WHERE id = ? AND tenant_id = ? AND deleted = FALSE", id, actor.tenantId());
+        if (rows.isEmpty()) return;
+        Map<String, Object> r = rows.getFirst();
+        Long deptId = toLong(r.get("dept_id"));
+        TianquanDataScopeContext.assertWriteAllowed(lookupDeptOrgId(actor.tenantId(), deptId), deptId, toLong(r.get("create_user")), null);
+    }
+
+    private void assertStaffRowWriteAllowed(ActorContext actor, long id) {
+        if (TianquanDataScopeContext.currentQueryScope() == null) return;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, user_id, org_id, dept_id, create_user FROM tq_staff WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
+                id, actor.tenantId());
+        if (rows.isEmpty()) return;
+        Map<String, Object> r = rows.getFirst();
+        Long rowUserId = toLong(r.get("user_id"));
+        Long rowCreateUser = toLong(r.get("create_user"));
+        Long ownerUser = rowUserId != null ? rowUserId : rowCreateUser;
+        TianquanDataScopeContext.assertWriteAllowed(toLong(r.get("org_id")), toLong(r.get("dept_id")), ownerUser, null);
     }
 }

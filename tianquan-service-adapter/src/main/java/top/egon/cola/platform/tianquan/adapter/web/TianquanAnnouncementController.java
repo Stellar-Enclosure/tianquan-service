@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.*;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianquan.application.AnnouncementApplicationService;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
 import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
@@ -33,6 +34,7 @@ public class TianquanAnnouncementController {
 
     @Operation(operationId = "tianquan.announcement.pageAnnouncements", summary = "Page announcements")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.announcements")
     @GetMapping("/announcements/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageAnnouncements(
             @RequestParam(required = false) String title,
@@ -46,6 +48,7 @@ public class TianquanAnnouncementController {
 
     @Operation(operationId = "tianquan.announcement.createAnnouncement", summary = "Create announcement")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.announcements", action = "announcement:create", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/announcements")
     public TianquanApiResponse<Map<String, Object>> createAnnouncement(@RequestBody Map<String, Object> body) {
         return TianquanApiResponse.ok(service.createAnnouncement(actorResolver.requireActor(), body == null ? Map.of() : body));
@@ -53,6 +56,7 @@ public class TianquanAnnouncementController {
 
     @Operation(operationId = "tianquan.announcement.updateAnnouncement", summary = "Update announcement")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.announcements", action = "announcement:edit", mode = TianquanDataScope.Mode.WRITE)
     @PutMapping("/announcements/{id}")
     public TianquanApiResponse<Map<String, Object>> updateAnnouncement(
             @PathVariable long id, @RequestBody Map<String, Object> body) {
@@ -61,6 +65,7 @@ public class TianquanAnnouncementController {
 
     @Operation(operationId = "tianquan.announcement.publishAnnouncement", summary = "Publish announcement")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.announcements", action = "announcement:publish", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/announcements/{id}/publish")
     public TianquanApiResponse<Map<String, Object>> publishAnnouncement(@PathVariable long id) {
         return TianquanApiResponse.ok(service.publishAnnouncement(actorResolver.requireActor(), id));
@@ -68,6 +73,7 @@ public class TianquanAnnouncementController {
 
     @Operation(operationId = "tianquan.announcement.archiveAnnouncement", summary = "Archive announcement")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.announcements", action = "announcement:edit", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/announcements/{id}/archive")
     public TianquanApiResponse<Map<String, Object>> archiveAnnouncement(@PathVariable long id) {
         return TianquanApiResponse.ok(service.archiveAnnouncement(actorResolver.requireActor(), id));
@@ -75,6 +81,7 @@ public class TianquanAnnouncementController {
 
     @Operation(operationId = "tianquan.announcement.deleteAnnouncement", summary = "Delete announcement")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.announcements", action = "announcement:delete", mode = TianquanDataScope.Mode.WRITE)
     @DeleteMapping("/announcements/{id}")
     public TianquanApiResponse<Void> deleteAnnouncement(@PathVariable long id) {
         service.deleteAnnouncement(actorResolver.requireActor(), id);

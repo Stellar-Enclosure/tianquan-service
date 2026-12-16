@@ -5,6 +5,8 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
 import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
@@ -54,13 +56,15 @@ public class JdbcLoginLogGateway implements LoginLogGateway {
             String message
     ) {
         // Persist in an independent transaction so FAILED login attempts survive outer rollback
+        Long deptId = resolveStaffDeptId(staffId);
         requiresNewTx.executeWithoutResult(status -> jdbc.update(
-                "INSERT INTO tq_login_log (tenant_id, user_id, staff_id, org_id, username, channel, platform, client_id, client_name, ip_address, result, message) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO tq_login_log (tenant_id, user_id, staff_id, org_id, dept_id, username, channel, platform, client_id, client_name, ip_address, result, message) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 tenantId,
                 userId,
                 staffId,
                 orgId,
+                deptId,
                 truncate(str(username), 128),
                 truncate(strOrDefault(channel, "BROWSER"), 32),
                 truncate(strOrDefault(platform, "Web Browser"), 128),
@@ -70,6 +74,14 @@ public class JdbcLoginLogGateway implements LoginLogGateway {
                 truncate(strOrDefault(result, "SUCCESS"), 32),
                 truncate(str(message), 255)
         ));
+    }
+
+    private Long resolveStaffDeptId(Long staffId) {
+        if (staffId == null || staffId <= 0L) {
+            return null;
+        }
+        List<Long> rows = jdbc.queryForList("SELECT dept_id FROM tq_staff WHERE id = ?", Long.class, staffId);
+        return rows.isEmpty() ? null : rows.getFirst();
     }
 
     @Override
@@ -156,8 +168,14 @@ public class JdbcLoginLogGateway implements LoginLogGateway {
             where.append("AND l.tenant_id = ? ");
             params.add(actor.tenantId());
         }
-        // Apply RBAC data scope
-        if ("SELF".equals(scope)) {
+        // Apply compiled RBAC3 data scope (prefer active AOP compiled context covering ALL 8 scope levels)
+        if (TianquanDataScopeContext.currentQueryScope() != null) {
+            TianquanDataScopeSqlHelper.appendReadPredicate(
+                    where,
+                    params,
+                    TianquanDataScopeSqlHelper.SqlColumns.custom("l.org_id", "l.dept_id", "l.user_id", null)
+            );
+        } else if ("SELF".equals(scope)) {
             where.append("AND l.user_id = ? ");
             params.add(actor.userId());
         } else if (("ORG".equals(scope) || "ORG_AND_SUB".equals(scope)) && actor.orgId() != null) {

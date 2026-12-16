@@ -3,6 +3,8 @@ package top.egon.cola.platform.tianquan.infrastructure.gateway;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import top.egon.cola.platform.tianquan.auth.starter.TianquanSessionStore;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanCompiledScopeVO;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.domain.gateway.OAuthSecurityGateway;
 import top.egon.cola.platform.tianquan.domain.gateway.OperationLogGateway;
@@ -183,8 +185,11 @@ public class JdbcOAuthSecurityGateway implements OAuthSecurityGateway {
     public List<Map<String, Object>> listSessions(ActorContext actor, String username, Long tenantId, String channel, String ip) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT s.id, s.session_key, s.tenant_id, t.code AS tenant_code, s.user_id, s.staff_id, s.username, "
-                        + "s.channel, s.platform, s.client_id, s.client_name, s.ip_address, s.login_at, s.expires_at "
-                        + "FROM tq_device_session s LEFT JOIN tq_tenant t ON t.id = s.tenant_id WHERE s.revoked = FALSE ORDER BY s.tenant_id, s.username, s.login_at DESC");
+                        + "st.org_id, st.dept_id, s.channel, s.platform, s.client_id, s.client_name, s.ip_address, s.login_at, s.expires_at "
+                        + "FROM tq_device_session s LEFT JOIN tq_tenant t ON t.id = s.tenant_id "
+                        + "LEFT JOIN tq_staff st ON st.id = s.staff_id "
+                        + "WHERE s.revoked = FALSE ORDER BY s.tenant_id, s.username, s.login_at DESC");
+        TianquanCompiledScopeVO queryScope = TianquanDataScopeContext.currentQueryScope();
         Map<String, Integer> activeByUser = new HashMap<>();
         for (Map<String, Object> r : rows) {
             long tid = ((Number) r.get("tenant_id")).longValue();
@@ -196,6 +201,14 @@ public class JdbcOAuthSecurityGateway implements OAuthSecurityGateway {
             long tid = ((Number) r.get("tenant_id")).longValue();
             if (!actor.superAdmin() && tid != actor.tenantId()) continue;
             if (actor.superAdmin() && tenantId != null && tid != tenantId) continue;
+            if (queryScope != null && !queryScope.matchesRow(
+                    toLong(r.get("org_id")),
+                    toLong(r.get("dept_id")),
+                    toLong(r.get("user_id")),
+                    str(r.get("username")),
+                    actor.userId(),
+                    TianquanDataScopeContext.currentSelfIdentifiers()
+            )) continue;
             if (!matches(r.get("username"), username) || !matchesExact(r.get("channel"), channel) || !matches(r.get("ip_address"), ip)) continue;
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", r.get("id")); m.put("sessionKey", r.get("session_key")); m.put("tenantId", tid); m.put("tenantCode", r.get("tenant_code"));
@@ -212,12 +225,14 @@ public class JdbcOAuthSecurityGateway implements OAuthSecurityGateway {
     @Override
     public Map<String, Object> revokeSingleSession(ActorContext actor, long sessionId, String reason) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, session_key, tenant_id, user_id, username, channel, platform FROM tq_device_session WHERE id = ? AND revoked = FALSE", sessionId);
+                "SELECT s.id, s.session_key, s.tenant_id, s.user_id, s.username, s.channel, s.platform, st.org_id, st.dept_id "
+                        + "FROM tq_device_session s LEFT JOIN tq_staff st ON st.id = s.staff_id WHERE s.id = ? AND s.revoked = FALSE", sessionId);
         if (rows.isEmpty()) throw TianquanBizException.badRequest("在线会话不存在或已下线: " + sessionId);
         Map<String, Object> target = rows.getFirst();
         long tid = ((Number) target.get("tenant_id")).longValue();
         long uid = ((Number) target.get("user_id")).longValue();
         if (!actor.superAdmin() && tid != actor.tenantId()) throw TianquanBizException.forbidden("无权下线其他租户的设备会话");
+        TianquanDataScopeContext.assertWriteAllowed(toLong(target.get("org_id")), toLong(target.get("dept_id")), uid, str(target.get("username")));
         jdbc.update("UPDATE tq_device_session SET revoked = TRUE, revoked_at = CURRENT_TIMESTAMP WHERE id = ?", sessionId);
         String channel = str(target.get("channel"));
         String skey = str(target.get("session_key"));

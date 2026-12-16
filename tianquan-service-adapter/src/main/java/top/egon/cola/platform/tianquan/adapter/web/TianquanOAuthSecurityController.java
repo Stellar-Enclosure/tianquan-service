@@ -7,6 +7,7 @@ import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianquan.application.LoginLogApplicationService;
 import top.egon.cola.platform.tianquan.application.OAuthSecurityApplicationService;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
 import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
@@ -162,6 +163,7 @@ public class TianquanOAuthSecurityController {
     // 3. Multi-Device Online Sessions (Single-terminal kick)
     @Operation(operationId = "tianquan.oauthSecurity.listSessions", summary = "List active user terminal sessions")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.security.sessions")
     @GetMapping("/security/sessions")
     public TianquanApiResponse<List<Map<String, Object>>> listSessions(
             @RequestParam(required = false) String username,
@@ -173,6 +175,7 @@ public class TianquanOAuthSecurityController {
 
     @Operation(operationId = "tianquan.oauthSecurity.pageSessions", summary = "Page active user terminal sessions")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.security.sessions")
     @GetMapping("/security/sessions/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageSessions(
             @RequestParam(required = false) String username,
@@ -187,6 +190,7 @@ public class TianquanOAuthSecurityController {
 
     @Operation(operationId = "tianquan.oauthSecurity.revokeSingleSession", summary = "Revoke single user terminal session")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.security.sessions", action = "security:session:revoke", mode = TianquanDataScope.Mode.WRITE)
     @PostMapping("/security/sessions/{id}/revoke")
     public TianquanApiResponse<Map<String, Object>> revokeSingleSession(@PathVariable long id, @RequestBody(required = false) Map<String, Object> body) {
         String reason = body == null || body.get("reason") == null ? null : String.valueOf(body.get("reason"));
@@ -196,6 +200,7 @@ public class TianquanOAuthSecurityController {
     // 3.5 Login Logs (Identity & Security -> Login Logs, RBAC data-scoped)
     @Operation(operationId = "tianquan.oauthSecurity.pageLoginLogs", summary = "Page tenant login logs")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.security.loginLogs")
     @GetMapping("/security/login-logs/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageLoginLogs(
             @RequestParam(required = false) String username,

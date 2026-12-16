@@ -27,6 +27,46 @@ public class TianquanAuthProperties {
 
     private final RedisProperties redis = new RedisProperties();
     private final ClientProperties client = new ClientProperties();
+    private final DataScopeProperties dataScope = new DataScopeProperties();
+
+    public String resolveBaseUrl() {
+        if (dataScope.getBaseUrl() != null && !dataScope.getBaseUrl().isBlank()) {
+            return stripTrailingSlash(dataScope.getBaseUrl().trim());
+        }
+        String uri = jwksUri != null && !jwksUri.isBlank() ? jwksUri.trim() : tokenUri;
+        if (uri == null || uri.isBlank()) {
+            return "http://tianquan-service.ziwei-test.svc.cluster.local:18120";
+        }
+        for (String suffix : new String[]{
+                "/api/v1/tianquan/oauth2/jwks",
+                "/api/v1/tianquan/oauth2/token",
+                "/oauth2/jwks",
+                "/oauth2/token",
+                "/.well-known/jwks.json"
+        }) {
+            if (uri.endsWith(suffix)) {
+                return stripTrailingSlash(uri.substring(0, uri.length() - suffix.length()));
+            }
+        }
+        return stripTrailingSlash(uri);
+    }
+
+    private static String stripTrailingSlash(String raw) {
+        String out = raw;
+        while (out.endsWith("/")) {
+            out = out.substring(0, out.length() - 1);
+        }
+        return out;
+    }
+
+    @Data
+    public static class DataScopeProperties {
+        private boolean enabled = true;
+        private String appCode = "";
+        private String baseUrl = "";
+        private Duration cacheTtl = Duration.ofSeconds(5);
+        private boolean failClosed = true;
+    }
 
     @Data
     public static class RedisProperties {

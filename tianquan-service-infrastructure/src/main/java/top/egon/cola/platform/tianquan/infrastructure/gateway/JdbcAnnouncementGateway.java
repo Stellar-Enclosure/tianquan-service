@@ -2,6 +2,8 @@ package top.egon.cola.platform.tianquan.infrastructure.gateway;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeContext;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScopeSqlHelper;
 import top.egon.cola.platform.tianquan.common.TianquanBizException;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
 import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
@@ -44,6 +46,8 @@ public class JdbcAnnouncementGateway implements AnnouncementGateway {
         StringBuilder where = new StringBuilder("FROM tq_announcement WHERE deleted = FALSE AND tenant_id = ? ");
         List<Object> params = new ArrayList<>();
         params.add(actor.tenantId());
+        TianquanDataScopeSqlHelper.appendReadPredicate(
+                where, params, TianquanDataScopeSqlHelper.SqlColumns.withNumericCreator("", "create_user"));
 
         if (title != null && !title.isBlank()) {
             where.append("AND LOWER(title) LIKE ? ");
@@ -98,10 +102,14 @@ public class JdbcAnnouncementGateway implements AnnouncementGateway {
         String effStatus = publishNow ? "PUBLISHED" : "DRAFT";
         String publisherName = publishNow ? resolvePublisherName(actor) : "";
 
+        Long effOrgId = actor.orgId() != null ? actor.orgId() : TianquanDataScopeContext.currentOrgId();
+        Long effDeptId = TianquanDataScopeContext.currentDeptId();
+        TianquanDataScopeContext.assertWriteAllowed(effOrgId, effDeptId, actor.userId(), actor.username());
+
         long id = insertReturningId(jdbc,
-                "INSERT INTO tq_announcement (tenant_id, title, category, priority, pinned, summary, content, status, publish_time, expire_time, publisher_name, create_user, update_user) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                actor.tenantId(), title, category, priority, pinned, summary, content, effStatus,
+                "INSERT INTO tq_announcement (tenant_id, org_id, dept_id, title, category, priority, pinned, summary, content, status, publish_time, expire_time, publisher_name, create_user, update_user) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                actor.tenantId(), effOrgId, effDeptId, title, category, priority, pinned, summary, content, effStatus,
                 publishTs, expireTs, publisherName, actor.userId(), actor.userId());
 
         opLog.record(actor, "IAM_ANNOUNCEMENT", "tianquan", publishNow ? "ANNOUNCEMENT_CREATE_PUBLISH" : "ANNOUNCEMENT_CREATE", "SUCCESS",
@@ -113,6 +121,7 @@ public class JdbcAnnouncementGateway implements AnnouncementGateway {
     public Map<String, Object> updateAnnouncement(ActorContext actor, long id, Map<String, Object> body) {
         requireAnnouncementPagePermission(actor);
         Map<String, Object> existing = requireRow(actor.tenantId(), id);
+        assertAnnouncementWriteScope(existing);
         String title = requireText(body, "title", "公告标题不能为空");
         String category = normalizeEnum(strOrDefault(body.get("category"), str(existing.get("category"))), VALID_CATEGORIES, "NOTICE");
         String priority = normalizeEnum(strOrDefault(body.get("priority"), str(existing.get("priority"))), VALID_PRIORITIES, "NORMAL");
@@ -148,6 +157,7 @@ public class JdbcAnnouncementGateway implements AnnouncementGateway {
     public Map<String, Object> publishAnnouncement(ActorContext actor, long id) {
         requireAnnouncementPagePermission(actor);
         Map<String, Object> existing = requireRow(actor.tenantId(), id);
+        assertAnnouncementWriteScope(existing);
         Instant now = Instant.now();
         Instant expireInst = toInstantOrNull(existing.get("expire_time"));
         if (expireInst != null && !expireInst.isAfter(now)) {
@@ -167,6 +177,7 @@ public class JdbcAnnouncementGateway implements AnnouncementGateway {
     public Map<String, Object> archiveAnnouncement(ActorContext actor, long id) {
         requireAnnouncementPagePermission(actor);
         Map<String, Object> existing = requireRow(actor.tenantId(), id);
+        assertAnnouncementWriteScope(existing);
         jdbc.update(
                 "UPDATE tq_announcement SET status = 'ARCHIVED', update_user = ?, update_time = CURRENT_TIMESTAMP "
                         + "WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
@@ -180,6 +191,7 @@ public class JdbcAnnouncementGateway implements AnnouncementGateway {
     public void deleteAnnouncement(ActorContext actor, long id) {
         requireAnnouncementPagePermission(actor);
         Map<String, Object> existing = requireRow(actor.tenantId(), id);
+        assertAnnouncementWriteScope(existing);
         jdbc.update(
                 "UPDATE tq_announcement SET deleted = TRUE, update_user = ?, update_time = CURRENT_TIMESTAMP "
                         + "WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
@@ -283,12 +295,21 @@ public class JdbcAnnouncementGateway implements AnnouncementGateway {
 
     private Map<String, Object> requireRow(long tenantId, long id) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, tenant_id, title, category, priority, pinned, summary, content, status, "
+                "SELECT id, tenant_id, org_id, dept_id, create_user, title, category, priority, pinned, summary, content, status, "
                         + "publish_time, expire_time, publisher_name, create_time, update_time "
                         + "FROM tq_announcement WHERE id = ? AND tenant_id = ? AND deleted = FALSE",
                 id, tenantId);
         if (rows.isEmpty()) throw TianquanBizException.notFound("企业公告不存在");
         return rows.getFirst();
+    }
+
+    private void assertAnnouncementWriteScope(Map<String, Object> existing) {
+        TianquanDataScopeContext.assertWriteAllowed(
+                toLong(existing.get("org_id")),
+                toLong(existing.get("dept_id")),
+                toLong(existing.get("create_user")),
+                null
+        );
     }
 
     private Map<String, Object> requireById(long tenantId, long id) {

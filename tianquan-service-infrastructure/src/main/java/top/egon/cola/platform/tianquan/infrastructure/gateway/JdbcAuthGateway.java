@@ -543,7 +543,15 @@ public class JdbcAuthGateway implements AuthGateway {
         long tid = actor.tenantId();
         List<String> subscribedApps = loadEffectiveSubscribedApps(tid);
         Set<String> effectiveAppSet = new LinkedHashSet<>(subscribedApps);
-        String targetApp = appCode == null ? "" : appCode.trim().toLowerCase(java.util.Locale.ROOT);
+        Set<String> targetApps = new LinkedHashSet<>();
+        if (appCode != null && !appCode.isBlank()) {
+            for (String part : appCode.split(",")) {
+                String cleaned = part.trim().toLowerCase(java.util.Locale.ROOT);
+                if (!cleaned.isEmpty()) {
+                    targetApps.add(cleaned);
+                }
+            }
+        }
 
         String realName = actor.username();
         if (actor.userId() != null) {
@@ -636,7 +644,7 @@ public class JdbcAuthGateway implements AuthGateway {
         for (Map<String, Object> m : jdbc.queryForList(
                 "SELECT id, app_code, code, super_only FROM tq_resource_menu WHERE deleted = FALSE ORDER BY sort_order, id")) {
             String mApp = str(m.get("app_code"));
-            if (!targetApp.isEmpty() && !targetApp.equals(mApp)) continue;
+            if (!targetApps.isEmpty() && !targetApps.contains(mApp)) continue;
             if (!actor.superAdmin() && !effectiveAppSet.contains(mApp)) continue;
             long mid = ((Number) m.get("id")).longValue();
             String code = str(m.get("code"));
@@ -661,7 +669,7 @@ public class JdbcAuthGateway implements AuthGateway {
         for (Map<String, Object> a : jdbc.queryForList(
                 "SELECT a.id, a.menu_id, a.code, m.app_code FROM tq_resource_action a JOIN tq_resource_menu m ON m.id = a.menu_id WHERE a.deleted = FALSE AND m.deleted = FALSE ORDER BY a.id")) {
             String aApp = str(a.get("app_code"));
-            if (!targetApp.isEmpty() && !targetApp.equals(aApp)) continue;
+            if (!targetApps.isEmpty() && !targetApps.contains(aApp)) continue;
             if (!actor.superAdmin() && !effectiveAppSet.contains(aApp)) continue;
             long aid = ((Number) a.get("id")).longValue();
             long mid = ((Number) a.get("menu_id")).longValue();

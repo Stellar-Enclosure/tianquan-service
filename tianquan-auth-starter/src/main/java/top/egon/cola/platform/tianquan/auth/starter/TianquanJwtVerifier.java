@@ -390,7 +390,7 @@ public class TianquanJwtVerifier {
         return Set.of();
     }
 
-    static HttpClient buildHttpClient(String trustCertPath) {
+    public static HttpClient buildHttpClient(String trustCertPath) {
         HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5));
         if (trustCertPath != null && !trustCertPath.isBlank()) {
             Path p = Path.of(trustCertPath.trim());

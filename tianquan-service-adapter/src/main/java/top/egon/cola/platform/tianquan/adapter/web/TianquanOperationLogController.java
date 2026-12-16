@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonApiCatalog;
 import top.egon.cola.component.yuheng.openapi.annotation.EgonGatewayPolicy;
 import top.egon.cola.platform.tianquan.application.OperationLogApplicationService;
+import top.egon.cola.platform.tianquan.auth.starter.datascope.TianquanDataScope;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
 import top.egon.cola.platform.tianquan.common.TianquanPageData;
 import top.egon.cola.platform.tianquan.common.TianquanPageQuery;
@@ -37,6 +38,7 @@ public class TianquanOperationLogController {
 
     @Operation(operationId = "tianquan.operationLog.queryLogs", summary = "List operation logs")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.oplogs")
     @GetMapping("/operation-logs")
     public TianquanApiResponse<List<Map<String, Object>>> queryLogs(
             @RequestParam(required = false) String biz,
@@ -53,6 +55,7 @@ public class TianquanOperationLogController {
 
     @Operation(operationId = "tianquan.operationLog.pageLogs", summary = "Page operation logs")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
+    @TianquanDataScope(menu = "tianquan.page.oplogs")
     @GetMapping("/operation-logs/page")
     public TianquanApiResponse<TianquanPageData<Map<String, Object>>> pageLogs(
             @RequestParam(required = false) String biz,

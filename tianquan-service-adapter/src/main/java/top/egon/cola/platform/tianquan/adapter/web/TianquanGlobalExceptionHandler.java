@@ -1,6 +1,7 @@
 package top.egon.cola.platform.tianquan.adapter.web;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import top.egon.cola.platform.tianquan.common.TianquanApiResponse;
@@ -25,8 +26,8 @@ public class TianquanGlobalExceptionHandler {
         return ResponseEntity.status(409).body(TianquanApiResponse.fail(409, ex.getMessage()));
     }
 
-    @ExceptionHandler(SecurityException.class)
-    public ResponseEntity<TianquanApiResponse<Void>> handleForbidden(SecurityException ex) {
+    @ExceptionHandler({SecurityException.class, AccessDeniedException.class})
+    public ResponseEntity<TianquanApiResponse<Void>> handleForbidden(RuntimeException ex) {
         return ResponseEntity.status(403).body(TianquanApiResponse.fail(403, ex.getMessage()));
     }
 }

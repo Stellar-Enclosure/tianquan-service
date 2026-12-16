@@ -13,10 +13,10 @@
 
     <groupId>top.egon</groupId>
     <artifactId>tianquan-auth-starter</artifactId>
-    <version>0.1.1</version>
+    <version>0.1.2</version>
     <packaging>jar</packaging>
     <name>tianquan-auth-starter</name>
-    <description>Unified Tianquan OAuth2/JWT verification, Redis Hash channel session store, and client_credentials SDK starter.</description>
+    <description>Unified Tianquan OAuth2/JWT verification, Redis Hash channel session store, RBAC3 DataScope AOP/SQL SDK, and client_credentials starter.</description>
     <url>https://gitlab.svc.internal.egon.top/stellar-enclosure/ziwei/tianquan-service</url>
 
     <properties>
@@ -45,6 +45,21 @@
             <groupId>jakarta.servlet</groupId>
             <artifactId>jakarta.servlet-api</artifactId>
             <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-aop</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-web</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>top.egon</groupId>
+            <artifactId>stellar-enclosure-component-common-mybatis-plus-sharding-jdbc-ext-spring-boot-starter</artifactId>
+            <version>0.0.3</version>
+            <optional>true</optional>
         </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>
