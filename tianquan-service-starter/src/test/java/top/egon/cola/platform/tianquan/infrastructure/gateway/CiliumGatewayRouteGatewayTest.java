@@ -65,22 +65,26 @@ class CiliumGatewayRouteGatewayTest {
         assertEquals("zongren-service", backendName(findRuleByPrefix(zrRules, "/zongren/api")));
         assertEquals("zongren-service", backendName(findRuleByPrefix(zrRules, "/zongren/oauth2")));
         assertEquals("zongren-service", backendName(findRuleByPrefix(zrRules, "/zongren/.well-known")));
-        assertEquals("zongren-web-path", backendName(findRuleByPrefix(zrRules, "/zongren")));
+        assertEquals("zongren-web", backendName(findRuleByPrefix(zrRules, "/zongren")));
 
         Map<String, Object> bdRoute = gateway.buildAppRoute("control", "bodu", "control.stellar.k8s.internal.egon.top");
         List<Map<String, Object>> bdRules = (List<Map<String, Object>>) ((Map<String, Object>) bdRoute.get("spec")).get("rules");
         assertEquals("bodu-service", backendName(findRuleByPrefix(bdRules, "/bodu/api")));
-        assertEquals("bodu-web-path", backendName(findRuleByPrefix(bdRules, "/bodu")));
+        assertEquals("bodu-web", backendName(findRuleByPrefix(bdRules, "/bodu")));
 
         Map<String, Object> lsRoute = gateway.buildAppRoute("control", "liesi", "control.stellar.k8s.internal.egon.top");
         List<Map<String, Object>> lsRules = (List<Map<String, Object>>) ((Map<String, Object>) lsRoute.get("spec")).get("rules");
         assertEquals("liesi-service", backendName(findRuleByPrefix(lsRules, "/liesi/api")));
-        assertEquals("liesi-web-path", backendName(findRuleByPrefix(lsRules, "/liesi")));
+        assertEquals("liesi-web", backendName(findRuleByPrefix(lsRules, "/liesi")));
 
         Map<String, Object> csRoute = gateway.buildAppRoute("control", "chuanshe", "control.stellar.k8s.internal.egon.top");
         List<Map<String, Object>> csRules = (List<Map<String, Object>>) ((Map<String, Object>) csRoute.get("spec")).get("rules");
         assertEquals("chuanshe-service", backendName(findRuleByPrefix(csRules, "/chuanshe/api")));
-        assertEquals("chuanshe-web-path", backendName(findRuleByPrefix(csRules, "/chuanshe")));
+        assertEquals("chuanshe-web", backendName(findRuleByPrefix(csRules, "/chuanshe")));
+
+        Map<String, Object> portalRoute = gateway.buildPortalRoute("control", "control.stellar.k8s.internal.egon.top");
+        List<Map<String, Object>> portalRules = (List<Map<String, Object>>) ((Map<String, Object>) portalRoute.get("spec")).get("rules");
+        assertEquals("portal-web", backendName(findRuleByPrefix(portalRules, "/portal")));
     }
 
     @SuppressWarnings("unchecked")

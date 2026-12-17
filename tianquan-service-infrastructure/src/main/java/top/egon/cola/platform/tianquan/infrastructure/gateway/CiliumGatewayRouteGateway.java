@@ -294,11 +294,11 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
         ));
     }
 
-    private Map<String, Object> buildPortalRoute(String tenantCode, String domain) {
+    Map<String, Object> buildPortalRoute(String tenantCode, String domain) {
         return routeEnvelope(tenantCode + "-portal", tenantCode, domain, List.of(
                 redirectRule("/portal", "/portal/"),
                 exactRewriteRule("/portal/config.js", "/api/v1/tianquan/portal/config.js", "tianquan-service", 18120),
-                prefixRewriteRule("/portal", "/", "portal-web-path", 8080)
+                prefixRewriteRule("/portal", "/", "portal-web", 8080)
         ));
     }
 
@@ -317,17 +317,17 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
             case "tianshu" -> routeEnvelope(tenantCode + "-tianshu", tenantCode, domain, List.of(
                     redirectRule("/tianshu", "/tianshu/"),
                     prefixRewriteRule("/tianshu/api", "/api", "tianshu-admin-http", 18080, tianshuUpstreamHost),
-                    prefixRewriteRule("/tianshu", "/", "tianshu-web-path", 8080)
+                    prefixRewriteRule("/tianshu", "/", "tianshu-web", 8080)
             ));
             case "yuheng" -> routeEnvelope(tenantCode + "-yuheng", tenantCode, domain, List.of(
                     redirectRule("/yuheng", "/yuheng/"),
                     prefixRewriteRule("/yuheng/api", "/api", "yuheng-admin", 8080, yuhengUpstreamHost),
-                    prefixRewriteRule("/yuheng", "/", "yuheng-web-path", 8080)
+                    prefixRewriteRule("/yuheng", "/", "yuheng-web", 8080)
             ));
             case "yaoguang" -> routeEnvelope(tenantCode + "-yaoguang", tenantCode, domain, List.of(
                     redirectRule("/yaoguang", "/yaoguang/"),
                     prefixRewriteRule("/yaoguang/api", "/api", "yaoguang-public", 80, yaoguangUpstreamHost),
-                    prefixRewriteRule("/yaoguang", "/", "yaoguang-web-path", 8080)
+                    prefixRewriteRule("/yaoguang", "/", "yaoguang-web", 8080)
             ));
             case "tianji" -> routeEnvelope(tenantCode + "-tianji", tenantCode, domain, List.of(
                     redirectRule("/tianji", "/tianji/"),
@@ -341,34 +341,34 @@ public class CiliumGatewayRouteGateway implements TenantGatewayRouteGateway {
                     prefixRewriteRule("/tianji/api/tianji", "/api/tianji", "tianji-process-api", 8080, tianjiUpstreamHost),
                     prefixRewriteRule("/tianji/api/v1/process", "/api/v1/process", "tianji-process-api", 8080, tianjiUpstreamHost),
                     prefixRewriteRule("/tianji/api", "/api", "tianji-agent-api", 8080, tianjiUpstreamHost),
-                    prefixRewriteRule("/tianji", "/", "tianji-web-path", 8080)
+                    prefixRewriteRule("/tianji", "/", "tianji-web", 8080)
             ));
             case "tianxuan" -> routeEnvelope(tenantCode + "-tianxuan", tenantCode, domain, List.of(
                     redirectRule("/tianxuan", "/tianxuan/"),
                     prefixRewriteRule("/tianxuan/api", "/api", "tianxuan-service", 8080),
-                    prefixRewriteRule("/tianxuan", "/", "tianxuan-web-path", 8080)
+                    prefixRewriteRule("/tianxuan", "/", "tianxuan-web", 8080)
             ));
             case "chuanshe" -> routeEnvelope(tenantCode + "-chuanshe", tenantCode, domain, List.of(
                     redirectRule("/chuanshe", "/chuanshe/"),
                     prefixRewriteRule("/chuanshe/api", "/api", "chuanshe-service", 8080),
-                    prefixRewriteRule("/chuanshe", "/", "chuanshe-web-path", 8080)
+                    prefixRewriteRule("/chuanshe", "/", "chuanshe-web", 8080)
             ));
             case "zongren" -> routeEnvelope(tenantCode + "-zongren", tenantCode, domain, List.of(
                     redirectRule("/zongren", "/zongren/"),
                     prefixRewriteRule("/zongren/api", "/api", "zongren-service", 8080),
                     prefixRewriteRule("/zongren/oauth2", "/oauth2", "zongren-service", 8080),
                     prefixRewriteRule("/zongren/.well-known", "/.well-known", "zongren-service", 8080),
-                    prefixRewriteRule("/zongren", "/", "zongren-web-path", 8080)
+                    prefixRewriteRule("/zongren", "/", "zongren-web", 8080)
             ));
             case "bodu" -> routeEnvelope(tenantCode + "-bodu", tenantCode, domain, List.of(
                     redirectRule("/bodu", "/bodu/"),
                     prefixRewriteRule("/bodu/api", "/api", "bodu-service", 8080),
-                    prefixRewriteRule("/bodu", "/", "bodu-web-path", 8080)
+                    prefixRewriteRule("/bodu", "/", "bodu-web", 8080)
             ));
             case "liesi" -> routeEnvelope(tenantCode + "-liesi", tenantCode, domain, List.of(
                     redirectRule("/liesi", "/liesi/"),
                     prefixRewriteRule("/liesi/api", "/api", "liesi-service", 8080),
-                    prefixRewriteRule("/liesi", "/", "liesi-web-path", 8080)
+                    prefixRewriteRule("/liesi", "/", "liesi-web", 8080)
             ));
             default -> throw new IllegalArgumentException("Unsupported app route: " + appCode);
         };

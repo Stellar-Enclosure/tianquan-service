@@ -52,7 +52,8 @@ public class TianquanSecurityConfiguration {
                                 "/oauth2/jwks",
                                 "/.well-known/**",
                                 "/actuator/health/**",
-                                "/actuator/info"
+                                "/actuator/info",
+                                "/actuator/prometheus"
                         ).permitAll()
                         .anyRequest().authenticated()
                 )
