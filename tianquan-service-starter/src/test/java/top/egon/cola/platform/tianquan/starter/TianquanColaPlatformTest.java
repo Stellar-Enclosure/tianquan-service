@@ -1384,6 +1384,41 @@ class TianquanColaPlatformTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExposeRegionsOrgRegionIdAndActiveStaffMetadataInAclPrincipals() throws Exception {
+        String token = loginAndGetToken("control", "stellar-tester", "Stellar@2026", "BROWSER", "AclPrincipalsTest");
+
+        MvcResult res = mockMvc.perform(get("/api/v1/tianquan/me/acl-principals")
+                        .param("tenantId", "99999")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.regions").isArray())
+                .andExpect(jsonPath("$.data.orgs").isArray())
+                .andExpect(jsonPath("$.data.depts").isArray())
+                .andExpect(jsonPath("$.data.users").isArray())
+                .andReturn();
+
+        Map<String, Object> root = mapper.readValue(res.getResponse().getContentAsString(), new TypeReference<>() {});
+        Map<String, Object> data = (Map<String, Object>) root.get("data");
+        List<Map<String, Object>> regions = (List<Map<String, Object>>) data.get("regions");
+        List<Map<String, Object>> orgs = (List<Map<String, Object>>) data.get("orgs");
+        List<Map<String, Object>> users = (List<Map<String, Object>>) data.get("users");
+
+        assertThat(regions).isNotEmpty();
+        assertThat(regions.getFirst()).containsKeys("id", "code", "name", "levelNo");
+        assertThat(orgs).isNotEmpty();
+        assertThat(orgs.getFirst()).containsKeys("id", "regionId", "code", "name");
+
+        Map<String, Object> admin = users.stream()
+                .filter(u -> "stellar-tester".equals(u.get("username")))
+                .findFirst()
+                .orElseThrow();
+        assertThat(admin).containsKeys("userId", "username", "realName", "empNo", "email", "mobile", "orgId", "deptId", "extraDeptIds");
+        assertThat(admin.get("extraDeptIds")).isInstanceOf(List.class);
+    }
+
     @SuppressWarnings("unchecked")
     private long createDept(String token, long orgId, Long parentId, String code, String name) throws Exception {
         Map<String, Object> body = new java.util.LinkedHashMap<>();

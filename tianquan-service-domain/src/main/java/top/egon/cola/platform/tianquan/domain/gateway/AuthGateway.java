@@ -18,5 +18,8 @@ public interface AuthGateway {
     MePermissionsView loadMePermissions(ActorContext actor);
     MeDataScopeView loadMeDataScope(ActorContext actor, String appCode);
     Map<String, Object> loadAclPrincipals(ActorContext actor);
+    default Map<String, Object> loadAclPrincipals(ActorContext actor, Long tenantId) {
+        return loadAclPrincipals(actor);
+    }
     Map<String, Object> loadDashboardOverview(ActorContext actor, String timeZone);
 }

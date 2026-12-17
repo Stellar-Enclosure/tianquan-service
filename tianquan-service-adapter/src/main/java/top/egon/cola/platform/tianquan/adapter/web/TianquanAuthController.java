@@ -206,8 +206,9 @@ public class TianquanAuthController {
     @Operation(operationId = "tianquan.auth.aclPrincipals", summary = "List ACL candidate principals")
     @EgonGatewayPolicy(exposure = EgonGatewayPolicy.Exposure.EXTERNAL)
     @GetMapping("/api/v1/tianquan/me/acl-principals")
-    public TianquanApiResponse<Map<String, Object>> aclPrincipals() {
-        return TianquanApiResponse.ok(authService.loadAclPrincipals(actorResolver.requireActor()));
+    public TianquanApiResponse<Map<String, Object>> aclPrincipals(
+            @RequestParam(required = false) Long tenantId) {
+        return TianquanApiResponse.ok(authService.loadAclPrincipals(actorResolver.requireActor(), tenantId));
     }
 
     @Operation(operationId = "tianquan.auth.dashboardOverview", summary = "Get Tianquan dashboard overview")

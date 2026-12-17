@@ -697,13 +697,30 @@ public class JdbcAuthGateway implements AuthGateway {
 
     @Override
     public Map<String, Object> loadAclPrincipals(ActorContext actor) {
-        long tid = actor.tenantId();
-        List<Map<String, Object>> orgs = new ArrayList<>();
+        return loadAclPrincipals(actor, null);
+    }
+
+    @Override
+    public Map<String, Object> loadAclPrincipals(ActorContext actor, Long requestedTenantId) {
+        long tid = resolveDirectoryTenantId(actor, requestedTenantId);
+        List<Map<String, Object>> regions = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT id, parent_id, code, name FROM tq_org WHERE tenant_id = ? AND deleted = FALSE AND status = 'ACTIVE' ORDER BY id", tid)) {
+                "SELECT id, parent_id, code, name, level_no FROM tq_region WHERE tenant_id = ? AND deleted = FALSE AND status = 'ACTIVE' ORDER BY level_no, sort_order, id", tid)) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", ((Number) r.get("id")).longValue());
             item.put("parentId", r.get("parent_id") instanceof Number n ? n.longValue() : null);
+            item.put("code", str(r.get("code")));
+            item.put("name", str(r.get("name")));
+            item.put("levelNo", r.get("level_no") instanceof Number n ? n.intValue() : 1);
+            regions.add(item);
+        }
+        List<Map<String, Object>> orgs = new ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT id, parent_id, region_id, code, name FROM tq_org WHERE tenant_id = ? AND deleted = FALSE AND status = 'ACTIVE' ORDER BY id", tid)) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", ((Number) r.get("id")).longValue());
+            item.put("parentId", r.get("parent_id") instanceof Number n ? n.longValue() : null);
+            item.put("regionId", r.get("region_id") instanceof Number n ? n.longValue() : null);
             item.put("code", str(r.get("code")));
             item.put("name", str(r.get("name")));
             orgs.add(item);
@@ -731,23 +748,39 @@ public class JdbcAuthGateway implements AuthGateway {
         }
         List<Map<String, Object>> users = new ArrayList<>();
         for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT u.id AS user_id, u.username, COALESCE(NULLIF(u.display_name, ''), u.real_name) AS real_name, s.org_id, s.dept_id "
+                "SELECT u.id AS user_id, u.username, COALESCE(NULLIF(u.display_name, ''), NULLIF(u.real_name, ''), s.name) AS real_name, "
+                        + "u.email, u.mobile, s.emp_no, s.org_id, s.dept_id, s.extra_dept_ids "
                         + "FROM tq_staff s JOIN tq_user u ON u.id = s.user_id "
-                        + "WHERE s.tenant_id = ? AND s.deleted = FALSE AND u.deleted = FALSE AND u.status = 'ACTIVE' ORDER BY u.id", tid)) {
+                        + "WHERE s.tenant_id = ? AND s.deleted = FALSE AND s.status = 'ACTIVE' AND u.deleted = FALSE AND u.status = 'ACTIVE' ORDER BY u.id", tid)) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("userId", ((Number) r.get("user_id")).longValue());
             item.put("username", str(r.get("username")));
             item.put("realName", str(r.get("real_name")));
+            item.put("empNo", str(r.get("emp_no")));
+            item.put("email", str(r.get("email")));
+            item.put("mobile", str(r.get("mobile")));
             item.put("orgId", r.get("org_id") instanceof Number n ? n.longValue() : null);
             item.put("deptId", r.get("dept_id") instanceof Number n ? n.longValue() : null);
+            item.put("extraDeptIds", json.parseLongList(r.get("extra_dept_ids")));
             users.add(item);
         }
         Map<String, Object> out = new LinkedHashMap<>();
+        out.put("regions", regions);
         out.put("orgs", orgs);
         out.put("depts", depts);
         out.put("roles", roles);
         out.put("users", users);
         return out;
+    }
+
+    private static long resolveDirectoryTenantId(ActorContext actor, Long requestedTenantId) {
+        if (actor.userId() == null && actor.superAdmin()) {
+            if (requestedTenantId != null && requestedTenantId > 0L) {
+                return requestedTenantId;
+            }
+            return actor.tenantId() > 0L ? actor.tenantId() : 1L;
+        }
+        return actor.tenantId();
     }
 
     private MeDataScopeView.CompiledScope compileGrants(

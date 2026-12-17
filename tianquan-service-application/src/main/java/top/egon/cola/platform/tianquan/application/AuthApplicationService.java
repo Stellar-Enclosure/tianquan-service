@@ -61,7 +61,12 @@ public class AuthApplicationService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> loadAclPrincipals(ActorContext actor) {
-        return authGateway.loadAclPrincipals(actor);
+        return authGateway.loadAclPrincipals(actor, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> loadAclPrincipals(ActorContext actor, Long tenantId) {
+        return authGateway.loadAclPrincipals(actor, tenantId);
     }
 
     @Transactional(readOnly = true)
