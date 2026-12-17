@@ -1,0 +1,68 @@
+# Kubernetes runtime profile for tianquan-service.
+# Environment-specific endpoints and secrets are supplied via env vars / K8s Secrets.
+server:
+  port: ${SERVER_PORT:18120}
+  shutdown: graceful
+
+management:
+  server:
+    port: ${MANAGEMENT_PORT:9090}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  datasource:
+    hikari:
+      maximum-pool-size: ${SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:4}
+      minimum-idle: ${SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE:1}
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:rabbitmq-test.data-test.svc.cluster.local}
+    port: ${SPRING_RABBITMQ_PORT:5671}
+    virtual-host: ${SPRING_RABBITMQ_VIRTUAL_HOST:stellar-test}
+    username: ${SPRING_RABBITMQ_USERNAME:}
+    password: ${SPRING_RABBITMQ_PASSWORD:}
+    ssl:
+      enabled: ${SPRING_RABBITMQ_SSL_ENABLED:true}
+      verify-hostname: ${SPRING_RABBITMQ_SSL_VERIFY_HOSTNAME:true}
+
+springdoc:
+  api-docs:
+    enabled: ${SPRINGDOC_API_DOCS_ENABLED:true}
+    version: ${SPRINGDOC_API_DOCS_VERSION:OPENAPI_3_1}
+  swagger-ui:
+    enabled: ${SPRINGDOC_SWAGGER_UI_ENABLED:false}
+
+egon:
+  cola:
+    component:
+      yuheng:
+        openapi:
+          enabled: ${YUHENG_OPENAPI_REPORTING_ENABLED:true}
+          reporting:
+            max-attempts: ${YUHENG_OPENAPI_REPORT_MAX_ATTEMPTS:20}
+
+tianquan:
+  flyway:
+    enabled: ${TIANQUAN_FLYWAY_ENABLED:false}
+  s3:
+    enabled: ${TIANQUAN_S3_ENABLED:true}
+  gateway:
+    enabled: ${TIANQUAN_GATEWAY_ENABLED:true}
+  rabbitmq:
+    enabled: ${TIANQUAN_RABBITMQ_ENABLED:true}
+    ca-cert: ${TIANQUAN_RABBITMQ_CA_CERT:/etc/stellar/trust/ca.crt}
+    tenant-bootstrap-exchange: ${TIANQUAN_RABBITMQ_TENANT_BOOTSTRAP_EXCHANGE:stellar.tenant.bootstrap.fanout}
+  jwt:
+    ephemeral-fallback: ${TIANQUAN_JWT_EPHEMERAL_FALLBACK:false}
+  auth:
+    redis:
+      enabled: ${TIANQUAN_AUTH_REDIS_ENABLED:true}
+      key-prefix: ${TIANQUAN_AUTH_REDIS_KEY_PREFIX:stellar:tq:sess}
