@@ -71,7 +71,7 @@ class TianquanColaPlatformTest {
         List<Map<String, Object>> apps = (List<Map<String, Object>>) appsRoot.get("data");
         List<String> appCodes = apps.stream().map(a -> String.valueOf(a.get("appCode"))).toList();
         assertThat(appCodes).containsExactlyInAnyOrder(
-                "tianquan", "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan", "zongren", "bodu", "liesi");
+                "tianquan", "tianshu", "yuheng", "yaoguang", "tianji", "tianxuan", "chuanshe", "zongren", "bodu", "liesi");
         assertThat(appCodes).doesNotContain("hr", "expense", "crm");
 
         // List online sessions and kick ONLY the APP session
@@ -316,14 +316,14 @@ class TianquanColaPlatformTest {
                 .andExpect(jsonPath("$.data.records.length()").value(5))
                 .andExpect(jsonPath("$.data.page.hasNext").value(true));
 
-        // 3. /oauth/clients/page (19 seeded clients: 10 web + 9 M2M) & /oauth/resource-servers/page (9 seeded servers)
+        // 3. /oauth/clients/page (20 seeded clients: 11 web + 9 M2M) & /oauth/resource-servers/page (10 seeded servers)
         mockMvc.perform(get("/api/v1/tianquan/oauth/clients/page")
                         .param("pageNo", "1")
                         .param("pageSize", "4")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.records.length()").value(4))
-                .andExpect(jsonPath("$.data.page.total").value(19))
+                .andExpect(jsonPath("$.data.page.total").value(20))
                 .andExpect(jsonPath("$.data.page.pages").value(5));
 
         mockMvc.perform(get("/api/v1/tianquan/oauth/resource-servers/page")
@@ -331,7 +331,7 @@ class TianquanColaPlatformTest {
                         .param("pageSize", "10")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.page.total").value(9))
+                .andExpect(jsonPath("$.data.page.total").value(10))
                 .andExpect(jsonPath("$.data.page.hasNext").value(false));
 
         // 4. /operation-logs/page with SQL COUNT(*) + JSON summaryQuery filter
@@ -1189,6 +1189,7 @@ class TianquanColaPlatformTest {
                 .andExpect(status().isOk())
                 .andReturn();
         assertThat(cfgRes.getResponse().getContentAsString())
+                .contains("https://control.stellar.k8s.internal.egon.top/chuanshe/")
                 .contains("https://control.stellar.k8s.internal.egon.top/zongren/")
                 .contains("https://control.stellar.k8s.internal.egon.top/bodu/")
                 .contains("https://control.stellar.k8s.internal.egon.top/liesi/");

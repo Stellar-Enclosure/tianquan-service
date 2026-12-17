@@ -25,6 +25,7 @@ public class TianquanTianshiCatalogReconciler {
     private static final Logger log = LoggerFactory.getLogger(TianquanTianshiCatalogReconciler.class);
     private static final String V12_RESOURCE = "db/migration/tianquan/V12__tianshi_apps_catalog_and_user_boundary.sql";
     private static final String V14_RESOURCE = "db/migration/tianquan/V14__tianshu_menu_and_catalog_refinement.sql";
+    private static final String V15_RESOURCE = "db/migration/tianquan/V15__chuanshe_message_center_catalog.sql";
 
     private final DataSource dataSource;
     private final boolean enabled;
@@ -49,8 +50,9 @@ public class TianquanTianshiCatalogReconciler {
             populator.setContinueOnError(false);
             populator.addScript(new ClassPathResource(V12_RESOURCE));
             populator.addScript(new ClassPathResource(V14_RESOURCE));
+            populator.addScript(new ClassPathResource(V15_RESOURCE));
             populator.execute(dataSource);
-            log.info("Converged Tianshi and Tianshu catalog and menu refinements on startup");
+            log.info("Converged Tianshi, Tianshu, and Chuanshe catalog and menu refinements on startup");
         } catch (Exception ex) {
             log.warn("Startup catalog reconciliation skipped or failed: {}", ex.getMessage());
         }

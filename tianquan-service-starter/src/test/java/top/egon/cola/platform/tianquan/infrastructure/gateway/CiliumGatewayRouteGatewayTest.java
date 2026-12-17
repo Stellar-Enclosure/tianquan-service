@@ -76,6 +76,11 @@ class CiliumGatewayRouteGatewayTest {
         List<Map<String, Object>> lsRules = (List<Map<String, Object>>) ((Map<String, Object>) lsRoute.get("spec")).get("rules");
         assertEquals("liesi-service", backendName(findRuleByPrefix(lsRules, "/liesi/api")));
         assertEquals("liesi-web-path", backendName(findRuleByPrefix(lsRules, "/liesi")));
+
+        Map<String, Object> csRoute = gateway.buildAppRoute("control", "chuanshe", "control.stellar.k8s.internal.egon.top");
+        List<Map<String, Object>> csRules = (List<Map<String, Object>>) ((Map<String, Object>) csRoute.get("spec")).get("rules");
+        assertEquals("chuanshe-service", backendName(findRuleByPrefix(csRules, "/chuanshe/api")));
+        assertEquals("chuanshe-web-path", backendName(findRuleByPrefix(csRules, "/chuanshe")));
     }
 
     @SuppressWarnings("unchecked")
