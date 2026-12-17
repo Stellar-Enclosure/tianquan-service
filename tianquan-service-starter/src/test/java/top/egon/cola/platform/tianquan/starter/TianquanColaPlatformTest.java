@@ -764,7 +764,11 @@ class TianquanColaPlatformTest {
         assertThat(tianshuApp.get("appName")).isEqualTo("天枢 · 元数据与智能体配置");
         List<Map<String, Object>> tianshuPages = (List<Map<String, Object>>) tianshuApp.get("pages");
         assertThat(tianshuPages.stream().map(p -> String.valueOf(p.get("groupLabel"))))
-                .doesNotContain("运行态", "配置管理");
+                .doesNotContain("运行态", "配置管理", "超级智能 (SI)", "AI 资源")
+                .contains("智能体与 AI 资产", "系统元数据", "企业建模基础资料");
+        assertThat(tianshuPages.stream().map(p -> String.valueOf(p.get("route"))))
+                .contains("/si/agents", "/si/mcps", "/ai/prompts", "/ai/skills", "/bizs", "/envs", "/apps", "/metadata/i18n")
+                .doesNotContain("/metadata/resources", "/namespaces", "/bindings", "/si/catalog", "/si/matrix");
         List<String> modelingRoutes = tianshuPages.stream()
                 .filter(p -> "企业建模基础资料".equals(p.get("groupLabel")))
                 .map(p -> String.valueOf(p.get("route")))

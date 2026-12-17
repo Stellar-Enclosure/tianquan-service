@@ -131,9 +131,10 @@ public class JdbcTianshuCatalogGateway implements TianshuCatalogGateway {
                                         "UPDATE tq_app SET app_name = ?, domain_name = ?, status = 'ACTIVE' WHERE app_code = ?",
                                         appName, domainName, appCode);
                                 if (updated == 0) {
+                                    String defaultPath = "tianshu".equals(appCode) ? "/si/agents" : ("/" + appCode);
                                     jdbc.update(
                                             "INSERT INTO tq_app (app_code, app_name, domain_name, default_path, status, sort_order) VALUES (?, ?, ?, ?, 'ACTIVE', ?)",
-                                            appCode, appName, domainName, "/" + appCode, sort);
+                                            appCode, appName, domainName, defaultPath, sort);
                                 }
                                 Integer rsCnt = jdbc.queryForObject(
                                         "SELECT COUNT(*) FROM tq_oauth_resource_server WHERE code = ? AND deleted = FALSE",
