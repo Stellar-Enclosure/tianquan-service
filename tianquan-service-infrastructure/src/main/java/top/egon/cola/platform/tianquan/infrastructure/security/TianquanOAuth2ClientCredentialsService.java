@@ -119,7 +119,7 @@ public class TianquanOAuth2ClientCredentialsService {
     private RegisteredServiceClient loadClient(String clientId) {
         RegisteredServiceClient fromFile = loadFromBootstrapFile(clientId);
         if (fromFile != null) {
-            return fromFile;
+            return mergeDbGrantsIntoBootstrapClient(fromFile);
         }
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, client_id, client_type, secret_hash, grant_types, scopes, access_token_ttl, status "
@@ -172,6 +172,55 @@ public class TianquanOAuth2ClientCredentialsService {
                 jwtIssuer.serviceAccessTtl()
         );
         return new RegisteredServiceClient(clientId, secretHash, allowedScopes, allowedAudiences, ttl);
+    }
+
+    private RegisteredServiceClient mergeDbGrantsIntoBootstrapClient(RegisteredServiceClient base) {
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT id, scopes, status FROM tq_oauth_client WHERE client_id = ? AND deleted = FALSE",
+                    base.clientId()
+            );
+            if (rows.isEmpty()) {
+                return base;
+            }
+            Map<String, Object> row = rows.getFirst();
+            if (!"ACTIVE".equalsIgnoreCase(String.valueOf(row.get("status")))) {
+                return base;
+            }
+            Set<String> mergedScopes = new LinkedHashSet<>(base.allowedScopes());
+            Set<String> mergedAudiences = new LinkedHashSet<>(base.allowedAudiences());
+            mergedScopes.addAll(splitScopes(row.get("scopes")));
+
+            long internalId = ((Number) row.get("id")).longValue();
+            List<Map<String, Object>> grants = jdbc.queryForList(
+                    "SELECT g.resource_server_code, g.scopes, rs.audience "
+                            + "FROM tq_oauth_client_grant g "
+                            + "LEFT JOIN tq_oauth_resource_server rs ON rs.code = g.resource_server_code AND rs.deleted = FALSE "
+                            + "WHERE g.oauth_client_id = ?",
+                    internalId
+            );
+            for (Map<String, Object> g : grants) {
+                Object sc = g.get("resource_server_code");
+                if (sc != null && !String.valueOf(sc).isBlank()) {
+                    mergedAudiences.add(String.valueOf(sc).trim());
+                }
+                Object aud = g.get("audience");
+                if (aud != null && !String.valueOf(aud).isBlank()) {
+                    mergedAudiences.add(String.valueOf(aud).trim());
+                }
+                mergedScopes.addAll(json.parseStringList(g.get("scopes")));
+            }
+            return new RegisteredServiceClient(
+                    base.clientId(),
+                    base.secretHash(),
+                    mergedScopes,
+                    mergedAudiences,
+                    base.accessTokenTtl()
+            );
+        } catch (Exception ex) {
+            log.debug("Skipping DB M2M grant merge for {}: {}", base.clientId(), ex.getMessage());
+            return base;
+        }
     }
 
     private RegisteredServiceClient loadFromBootstrapFile(String clientId) {
